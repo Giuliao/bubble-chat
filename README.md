@@ -1,0 +1,60 @@
+# Buble Chat
+
+一个 macOS 原生桌面聊天应用。AI 的新回复像 KeyCastr 那样在桌面显示为独立、半透明的黑底白字气泡。气泡不接收鼠标点击，不抢焦点；未说完的文字就地更新，按句、换行或长度拆分，完成后计时淡出。一次最多显示三条，更多文字排队呈现；完整内容仍可在聊天窗口查看。恢复的历史消息不会重新冒泡。
+
+点击聊天窗口的齿轮、菜单栏「气泡设置…」或按 ⌘,：可选主显示器六个位置、自下而上或自上而下堆叠，设置停留 1–30 秒、字号 16–36 pt，并点击「预览冒泡」查看实际效果（不调用模型）。设置自动保存到 `~/.config/buble-chat/bubbles.json`。默认左下角、自下而上、6 秒、24 pt。
+
+应用运行时有 Dock 图标，隐藏聊天窗口后可点击图标唤回。拖动聊天窗口标题栏移动，Return 发送，方块停止。没有全局键盘或鼠标监听，不需要辅助功能、输入监控或屏幕录制权限。
+
+## 运行
+
+项目内已构建的本机应用：`open dist/BubleChat.app`。若拿到的是应用压缩包，解压后双击 `BubleChat.app`。该版本为 Apple Silicon 本地签名开发构建，非公证分发包。
+
+重新构建（macOS 13+、Swift 5.9+，测试使用 Swift 6+）：
+
+```sh
+sh scripts/build-app.sh
+open dist/BubleChat.app
+```
+
+开发时也可直接 `swift run BubleChat`。Pi CLI 为独立运行依赖，本工程未捆绑或安装 pi；使用 0.99.1 验证，需支持 `agent_settled` 与当前启动参数。
+
+## 直接使用已有的 pi 模型
+
+正常退出旧版，再打开新版即可。默认由 pi 自行读取原有的用户配置（通常是 `~/.pi/agent/`），包括已保存的登录态、`models.json` 的自定义供应商以及 `settings.json` 中的默认模型。App 不复制凭据，不需要另做一次 `/login`。新会话跟随 pi 默认模型；继续旧会话时，pi 可能恢复该会话之前的模型。如果以前在 `app.json` 里指定了 `model`，把它设为 `null` 即可取消覆盖。
+
+自定义 pi 配置目录：应用会继承可见的 `PI_CODING_AGENT_DIR`。如果只在终端配置了该变量、平时从 Finder 启动，请在 `app.json` 设置 `piAgentDir` 为实际绝对路径（支持 `~/`）。优先级：`piAgentDir` → 继承的环境变量 → pi 默认目录。要保留上一版的独立账号，只需设 `"piAgentDir": "~/.config/buble-chat"`；升级不删除旧文件。只在 shell 里 export 的 API key，不一定对 Finder 可见；可用已导出的环境从终端直接运行 `dist/BubleChat.app/Contents/MacOS/BubleChat`，无需在 App 配置里写密钥。
+
+普通模型不加载 pi 扩展。如果供应商本身由扩展注册，且你信任已有 pi 配置里的扩展，可在 `app.json` 设置 `"loadPiExtensions": true`，重启后 pi 会加载其通常发现的扩展（不只供应商扩展）。扩展可执行本机代码；此开关默认关闭，`--no-tools` 仍保留。
+
+| 位置（相对 `~/.config/buble-chat/`） | 用途 |
+|---|---|
+| `app.json` | `piPath`（可执行文件的绝对路径）与 `model`（如 `provider/model`）；两项默认均为 `null`，表示自动查找 / 用 pi 默认值。 |
+| `app.json` 可选字段 | `piAgentDir`（覆盖 pi 配置目录）、`loadPiExtensions`（是否启用已安装扩展，默认 `false`）。 |
+| `sessions/` | pi 维护的 JSONL 会话文件；启动时继续最近会话，并把历史文本加载到浮层。 |
+| `workspace/` | pi 子进程的固定工作目录，不使用 Finder 或 shell 的当前目录。 |
+
+找不到 pi 时，用终端的 `command -v pi` 取得绝对路径，写到 `app.json` 的 `piPath` 后点「重连」；普通配置更改需重启。顶部「已就绪」表示 RPC 可用，不代表模型认证已完成。账号缺失、供应商请求错误、命令拒绝和进程退出会显示在输入框上方。
+
+模型无正文时不会伪造回复：标题区区分等待、生成和自动重试；模型不可用（例如 HTTP 503）会提示重试次数，最终失败会同时在聊天面板和标有「状态」的气泡中提示。终端模型配置和凭据不因此被修改。要单独检查桌面显示，请使用「气泡设置 → 预览冒泡」，不需要访问模型服务。
+
+## 进程与协议
+
+- 一个 App 持有一个长驻的 `pi --mode rpc` 子进程。`Process` 直接启动可执行文件，不拼接 shell 命令，不开 HTTP 监听端口。对模型服务的访问由 pi 负责。
+- stdin 写带唯一 `id` 的单行 JSON；后台持续分别读取 stdout 与 stderr。按 LF 字节分帧，不在半个 UTF-8 字符或 Unicode 行分隔符处分割。
+- 收到 `text_delta` 更新对应文本块，`message_end` 用最终内容校正，`agent_settled` 解锁下一次发送；`prompt` 命令的回执不代表模型已回答。停止使用 `abort`，新会话使用 `new_session`。
+- 默认不覆盖 `PI_CODING_AGENT_DIR`；`--session-dir` 始终指向 Buble Chat 自己的 `sessions/`。App 退出时先关闭 stdin，超时才终止自己启动的子进程。
+- 此版是文本聊天客户端，默认禁用 pi 的工具、扩展、项目上下文加载和提示词模板；不把项目文件自动交给模型，也不执行模型生成的 shell 命令。
+
+## 验证
+
+```sh
+sh scripts/test.sh
+BUBLE_TEST_PI="$(command -v pi)" sh scripts/test.sh
+```
+
+第二条启用端到端测试：Swift 聊天控制器 → 真实 pi → 仅监听 127.0.0.1 的临时模型替身，验证增量回复、中止、创建新会话、持久化、重启恢复、退出。无需真实 API key，不会写入用户的聊天目录。测试机需有 `/usr/bin/python3`；运行 App 本身不需要 Python。
+
+主要入口：`Sources/BubleChat/` 是浮层和菜单栏，`Sources/ChatCore/` 是配置、子进程生命周期、协议解析与聊天状态。
+
+参考：[KeyCastr](https://github.com/keycastr/keycastr)（仅参考桌面显示与拖动交互，未移植监听代码）、[pi CLI 集成](https://docs.pi.dev/latest/cli-integration)、[RPC 协议](https://docs.pi.dev/latest/rpc) 和 [JSON 事件](https://docs.pi.dev/latest/json)。

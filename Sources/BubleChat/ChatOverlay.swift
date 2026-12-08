@@ -1,0 +1,85 @@
+import AppKit
+import SwiftUI
+import ChatCore
+
+private let mint = Color(red: 0.55, green: 0.91, blue: 0.78)
+
+// Native window dragging, scoped to the title strip; no event monitors or global shortcuts.
+private struct DragStrip: NSViewRepresentable {
+    final class Handle: NSView { override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) } }
+    func makeNSView(context: Context) -> NSView { Handle() }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
+final class Composer: ObservableObject { @Published var text = "" }
+
+struct ChatOverlay: View {
+    @ObservedObject var chat: ChatSession
+    let settings: () -> Void
+    let hide: () -> Void
+    @StateObject private var composer = Composer()
+    @FocusState private var editing: Bool
+    private var status: String {
+        switch chat.phase { case .offline: return "未连接"; case .connecting: return "正在连接"; case .ready: return "已就绪"; case .generating: return chat.progress; case .stopping: return "正在停止" }
+    }
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "bubble.left.and.bubble.right.fill").foregroundStyle(mint)
+                Text("Buble Chat").font(.system(size: 14, weight: .semibold, design: .rounded))
+                Circle().fill(chat.phase == .offline ? Color.orange : mint).frame(width: 5, height: 5)
+                Text(status).foregroundStyle(.secondary).font(.caption)
+                Spacer()
+            }.frame(maxWidth: .infinity).overlay(DragStrip()).overlay(alignment: .trailing) {
+                HStack(spacing: 14) {
+                    Button(action: settings) { Image(systemName: "gearshape") }.help("气泡设置").accessibilityLabel("气泡设置")
+                    Button { chat.newSession() } label: { Image(systemName: "square.and.pencil") }.disabled(chat.phase != .ready).help("新对话（保留原会话文件）").accessibilityLabel("新对话")
+                    Button(action: hide) { Image(systemName: "minus") }.help("隐藏到菜单栏").accessibilityLabel("隐藏到菜单栏")
+                }.buttonStyle(.plain)
+            }.padding(.horizontal, 16).frame(height: 44)
+            Divider().overlay(Color.white.opacity(0.10))
+            if chat.lines.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("随时聊两句。").font(.system(size: 23, weight: .medium, design: .rounded))
+                    Text("从这里发送消息，AI 回复会在桌面冒泡。").font(.callout).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).padding(.horizontal, 20)
+            } else {
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(chat.lines) { line in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(line.role == "user" ? "你" : "PI").font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(line.role == "user" ? .secondary : mint)
+                                    Text(verbatim: line.text).font(.system(size: 14)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                }.padding(.horizontal, 12).padding(.vertical, 9)
+                                .background(Color.white.opacity(line.role == "user" ? 0.07 : 0.035), in: RoundedRectangle(cornerRadius: 12))
+                                .frame(maxWidth: .infinity, alignment: line.role == "user" ? .trailing : .leading)
+                            }
+                            Color.clear.frame(height: 1).id("bottom")
+                        }.padding(12)
+                    }.onAppear { scroll.scrollTo("bottom", anchor: .bottom) }.onChange(of: chat.lines.last) { _ in scroll.scrollTo("bottom", anchor: .bottom) }
+                }
+            }
+            if let message = chat.notice {
+                Text(verbatim: message).font(.caption).foregroundColor(.orange).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 4)
+            }
+            HStack(spacing: 10) {
+                TextField("给 pi 发消息…", text: $composer.text).textFieldStyle(.plain).focused($editing).onSubmit { send() }
+                switch chat.phase {
+                case .generating, .stopping:
+                    Button { chat.abort() } label: { Image(systemName: "stop.fill") }.disabled(chat.phase == .stopping).help("停止生成").accessibilityLabel("停止生成")
+                case .offline: Button("重连") { chat.connect() }
+                default:
+                    Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }.disabled(!canSend).foregroundColor(canSend ? mint : .secondary).help("发送").accessibilityLabel("发送")
+                }
+            }.buttonStyle(.plain).padding(.horizontal, 12).frame(height: 42)
+            .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 12)).padding(10)
+        }
+        .foregroundStyle(.white).preferredColorScheme(.dark)
+        .background(Color(red: 0.065, green: 0.082, blue: 0.09).opacity(0.93), in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.16), lineWidth: 1))
+        .onAppear { editing = true }
+    }
+    private var canSend: Bool { chat.phase == .ready && !composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private func send() { guard canSend else { return }; chat.send(composer.text); composer.text = ""; editing = true }
+}

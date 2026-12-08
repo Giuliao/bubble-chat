@@ -1,0 +1,67 @@
+import Foundation
+
+public struct ChatFailure: LocalizedError {
+    public let errorDescription: String?
+    public init(_ text: String) { errorDescription = text }
+}
+
+public struct Configuration: Decodable {
+    public static var defaultRoot: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/buble-chat", isDirectory: true)
+    }
+    public var piPath: String?
+    public var model: String?
+    // nil: let pi resolve its own profile, including an inherited PI_CODING_AGENT_DIR.
+    public var piAgentDir: String?
+    public var loadPiExtensions: Bool?
+
+    public static func prepare(at root: URL) throws -> Configuration {
+        let fs = FileManager.default
+        for dir in [root, root.appendingPathComponent("sessions"), root.appendingPathComponent("workspace")] {
+            try fs.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        }
+        let file = root.appendingPathComponent("app.json")
+        if !fs.fileExists(atPath: file.path) {
+            try Data("{\n  \"piPath\": null,\n  \"model\": null\n}\n".utf8).write(to: file, options: .withoutOverwriting)
+        }
+        do { return try JSONDecoder().decode(Self.self, from: Data(contentsOf: file)) }
+        catch { throw ChatFailure("无法读取 \(file.path)：\(error.localizedDescription)") }
+    }
+
+    public func launch(root: URL, environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Process {
+        let fs = FileManager.default, home = fs.homeDirectoryForCurrentUser.path
+        var env = environment
+        var dirs = (env["PATH"] ?? "").split(separator: ":").map(String.init).filter { $0.hasPrefix("/") }
+        dirs += [home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+        let candidates: [String]
+        if let value = piPath, !value.isEmpty {
+            let path = (value as NSString).expandingTildeInPath
+            guard path.hasPrefix("/") else { throw ChatFailure("app.json 的 piPath 需要是绝对路径。") }
+            candidates = [path]
+            dirs.insert((path as NSString).deletingLastPathComponent, at: 0)
+        } else { candidates = dirs.map { $0 + "/pi" } }
+        guard let exe = candidates.first(where: { path in
+            var isDir: ObjCBool = false
+            return fs.fileExists(atPath: path, isDirectory: &isDir) && !isDir.boolValue && fs.isExecutableFile(atPath: path)
+        }) else { throw ChatFailure("找不到 pi。请先安装 Pi CLI，或在 app.json 的 piPath 填写可执行文件的绝对路径，再点重连。") }
+        env["PATH"] = dirs.joined(separator: ":")
+        if let value = piAgentDir, !value.isEmpty {
+            let path = (value as NSString).expandingTildeInPath
+            var dir: ObjCBool = false
+            guard path.hasPrefix("/"), fs.fileExists(atPath: path, isDirectory: &dir), dir.boolValue else {
+                throw ChatFailure("app.json 的 piAgentDir 必须指向已有 pi 配置目录。")
+            }
+            env["PI_CODING_AGENT_DIR"] = path
+        }
+        env["PI_CODING_AGENT_SESSION_DIR"] = root.appendingPathComponent("sessions").path
+        let proc = Process()
+        proc.environment = env
+        proc.executableURL = URL(fileURLWithPath: exe)
+        proc.currentDirectoryURL = root.appendingPathComponent("workspace", isDirectory: true)
+        proc.arguments = ["--mode", "rpc", "--session-dir", root.appendingPathComponent("sessions").path,
+                          "--continue", "--no-tools", "--no-skills", "--no-context-files", "--no-prompt-templates", "--no-approve"]
+        if loadPiExtensions != true { proc.arguments!.append("--no-extensions") }
+        if let model, !model.isEmpty { proc.arguments! += ["--model", model] }
+        return proc
+    }
+}

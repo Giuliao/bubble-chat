@@ -1,0 +1,53 @@
+import Foundation
+
+/// Pi frames on LF bytes, not all Unicode line separators. Keep an incomplete UTF-8 character untouched.
+struct LineFramer {
+    var partial = Data()
+    mutating func feed(_ chunk: Data, emit: (Data) throws -> Void) throws {
+        var start = chunk.startIndex
+        for end in chunk.indices where chunk[end] == 0x0a {
+            partial.append(contentsOf: chunk[start..<end]); start = chunk.index(after: end)
+            if partial.last == 0x0d { partial.removeLast() }
+            if !partial.isEmpty { try emit(partial) }
+            partial.removeAll(keepingCapacity: true)
+        }
+        partial.append(contentsOf: chunk[start...])
+    }
+}
+
+public struct ChatLine: Identifiable, Equatable {
+    public let id = UUID()
+    public let role: String
+    public var text: String
+    public init(_ role: String, _ text: String) { self.role = role; self.text = text }
+}
+
+typealias Object = [String: Any]
+func textContent(_ message: Object) -> String {
+    if let text = message["content"] as? String { return text }
+    return (message["content"] as? [Object] ?? []).compactMap { block in
+        block["type"] as? String == "text" ? block["text"] as? String : nil
+    }.joined(separator: "\n")
+}
+
+enum WireEvent {
+    case response(String, Bool, String?, Object), start, delta(Int, String), blockEnd(Int, String), final(String, String?, String?), settled(Bool), retry(Int?, Int?, Int?, String?), retryFailed(String?), ignored
+    static func decode(_ bytes: Data) throws -> Self {
+        guard let obj = try JSONSerialization.jsonObject(with: bytes) as? Object, let type = obj["type"] as? String else { throw ChatFailure("无效的 pi RPC 记录。") }
+        let msg = obj["message"] as? Object ?? [:]
+        switch type {
+        case "response": return .response(obj["id"] as? String ?? "", obj["success"] as? Bool ?? false, obj["error"] as? String, obj["data"] as? Object ?? [:])
+        case "message_start" where msg["role"] as? String == "assistant": return .start
+        case "message_update":
+            let u = obj["assistantMessageEvent"] as? Object ?? [:], i = u["contentIndex"] as? Int ?? 0
+            if u["type"] as? String == "text_delta", let s = u["delta"] as? String { return .delta(i, s) }
+            if u["type"] as? String == "text_end", let s = u["content"] as? String { return .blockEnd(i, s) }
+            return .ignored
+        case "message_end" where msg["role"] as? String == "assistant": return .final(textContent(msg), msg["stopReason"] as? String, msg["errorMessage"] as? String)
+        case "auto_retry_start": return .retry(obj["attempt"] as? Int, obj["maxAttempts"] as? Int, obj["delayMs"] as? Int, obj["errorMessage"] as? String)
+        case "auto_retry_end" where obj["success"] as? Bool == false: return .retryFailed(obj["finalError"] as? String)
+        case "agent_settled": return .settled(obj["aborted"] as? Bool ?? false)
+        default: return .ignored
+        }
+    }
+}

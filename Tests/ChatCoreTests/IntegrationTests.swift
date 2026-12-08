@@ -1,0 +1,66 @@
+import Foundation
+import Testing
+@testable import ChatCore
+
+// Opt in: BUBLE_TEST_PI=/absolute/path/to/pi swift test --disable-xctest
+// Exercises the exact ChatSession / PiChild used by the panel against a real Pi process.
+struct IntegrationTests {
+    @MainActor private func wait(_ label: String, session: ChatSession? = nil, until condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(16)
+        while !condition() {
+            if let message = session?.notice, session?.phase == .offline || session?.phase == .ready { throw ChatFailure("\(label): \(message)") }
+            if Date() >= deadline { throw ChatFailure("等待超时：\(label) (\(String(describing: session?.phase)))") }
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+    }
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["BUBLE_TEST_PI"] != nil))
+    func realPiStreamCancelAndResume() async throws {
+        let file = FileManager.default, temp = file.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = temp.appendingPathComponent("agent"), portFile = temp.appendingPathComponent("port")
+        _ = try Configuration.prepare(at: root)
+        defer { try? file.removeItem(at: temp) }
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("scripts/mock-provider.py")
+        let server = Process(); server.executableURL = URL(fileURLWithPath: "/usr/bin/python3"); server.arguments = [fixture.path, portFile.path]; try server.run()
+        defer { if server.isRunning { server.terminate(); server.waitUntilExit() } }
+        try await wait("本地模拟端点") { file.fileExists(atPath: portFile.path) }
+        let port = try String(contentsOf: portFile, encoding: .utf8)
+        let providers: Object = ["providers": ["buble-fixture": ["baseUrl": "http://127.0.0.1:\(port)/v1", "api": "openai-completions", "apiKey": "dummy", "models": [["id": "test"]]]]]
+        // Stand-in for a user's existing CLI profile: no --model and no credentials in the app profile.
+        let profile = temp.appendingPathComponent(".pi/agent")
+        try file.createDirectory(at: profile, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: providers).write(to: profile.appendingPathComponent("models.json"))
+        let defaults: Object = ["defaultProvider": "buble-fixture", "defaultModel": "test", "retry": ["enabled": true, "maxRetries": 1, "baseDelayMs": 100]]
+        try JSONSerialization.data(withJSONObject: defaults).write(to: profile.appendingPathComponent("settings.json"))
+        let app = ["piPath": ProcessInfo.processInfo.environment["BUBLE_TEST_PI"]!]
+        try JSONSerialization.data(withJSONObject: app).write(to: root.appendingPathComponent("app.json"))
+        let env = ["HOME": temp.path, "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin", "PI_OFFLINE": "1", "PI_TELEMETRY": "0", "NO_PROXY": "127.0.0.1,localhost"]
+        var chat = ChatSession(root: root, environment: env)
+        defer { chat.close {} }
+        chat.connect(); try await wait("握手", session: chat) { chat.phase == .ready }
+        var packets: [(id: UUID, text: String, final: Bool)] = []
+        let subscription = chat.liveOutput.sink { packets.append($0) }; defer { subscription.cancel() }
+        chat.send("hello 🫧\nsecond line")
+        try await wait("增量", session: chat) { chat.phase == .generating && chat.lines.last?.text == "气泡" }
+        try await wait("完成", session: chat) { chat.phase == .ready }; #expect(chat.lines.last?.text == "气泡就绪")
+        #expect(packets.contains { $0.text == "气泡" && !$0.final }); #expect(packets.last?.text == "气泡就绪"); #expect(packets.last?.final == true)
+        #expect(Set(packets.map(\.id)).count == 1)
+        var stopped = false; chat.close { stopped = true }; try await wait("退出") { stopped }
+        chat = ChatSession(root: root, environment: env)
+        var restoredBubble = false; let restoreListener = chat.liveOutput.sink { _ in restoredBubble = true }; defer { restoreListener.cancel() }
+        chat.connect(); try await wait("恢复", session: chat) { chat.phase == .ready }; #expect(!restoredBubble)
+        #expect(chat.lines.map(\.text) == ["hello 🫧\nsecond line", "气泡就绪"])
+        chat.send("cancel-demo"); try await wait("可中断的回复", session: chat) { chat.lines.last?.text == "气泡" }; chat.abort()
+        try await wait("取消", session: chat) { chat.phase == .ready }; #expect(chat.notice == "已停止生成。")
+        chat.newSession(); try await wait("新会话", session: chat) { chat.phase == .ready }; #expect(chat.lines.isEmpty)
+        var statuses: [String] = []; let statusSub = chat.desktopStatus.sink { statuses.append($0) }; defer { statusSub.cancel() }
+        chat.send("503-demo")
+        try await wait("503 最终状态") { chat.phase == .ready }
+        #expect(chat.notice?.contains("503") == true); #expect(statuses.contains { $0.contains("503") }); #expect(!chat.lines.contains { $0.role == "assistant" })
+        chat.send("recover"); try await wait("服务恢复", session: chat) { chat.phase == .ready }; #expect(chat.lines.last?.text == "气泡就绪"); #expect(chat.notice == nil)
+        let files = try file.subpathsOfDirectory(atPath: root.appendingPathComponent("sessions").path); #expect(files.contains { $0.hasSuffix(".jsonl") })
+        for name in ["models.json", "auth.json"] { #expect(!file.fileExists(atPath: root.appendingPathComponent(name).path)) }
+        let profileFiles = try file.subpathsOfDirectory(atPath: profile.path)
+        #expect(!profileFiles.contains { $0.hasSuffix(".jsonl") })
+        stopped = false; chat.close { stopped = true }; try await wait("清理子进程") { stopped }
+    }
+}
