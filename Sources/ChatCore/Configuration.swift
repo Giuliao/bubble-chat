@@ -28,7 +28,7 @@ public struct Configuration: Decodable {
         catch { throw ChatFailure("无法读取 \(file.path)：\(error.localizedDescription)") }
     }
 
-    public func launch(root: URL, environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Process {
+    public func launch(root: URL, environment: [String: String] = ProcessInfo.processInfo.environment, isolatedAdvice: Bool = false) throws -> Process {
         let fs = FileManager.default, home = fs.homeDirectoryForCurrentUser.path
         var env = environment
         var dirs = (env["PATH"] ?? "").split(separator: ":").map(String.init).filter { $0.hasPrefix("/") }
@@ -58,9 +58,10 @@ public struct Configuration: Decodable {
         proc.environment = env
         proc.executableURL = URL(fileURLWithPath: exe)
         proc.currentDirectoryURL = root.appendingPathComponent("workspace", isDirectory: true)
-        proc.arguments = ["--mode", "rpc", "--session-dir", root.appendingPathComponent("sessions").path,
-                          "--continue", "--no-tools", "--no-skills", "--no-context-files", "--no-prompt-templates", "--no-approve"]
-        if loadPiExtensions != true { proc.arguments!.append("--no-extensions") }
+        proc.arguments = ["--mode", "rpc", "--no-tools", "--no-skills", "--no-context-files", "--no-prompt-templates", "--no-approve"]
+        if isolatedAdvice { proc.arguments! += ["--no-session"] }
+        else { proc.arguments! += ["--session-dir", root.appendingPathComponent("sessions").path, "--continue"] }
+        if isolatedAdvice || loadPiExtensions != true { proc.arguments!.append("--no-extensions") }
         if let model, !model.isEmpty { proc.arguments! += ["--model", model] }
         return proc
     }

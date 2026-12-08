@@ -61,6 +61,15 @@ struct IntegrationTests {
         for name in ["models.json", "auth.json"] { #expect(!file.fileExists(atPath: root.appendingPathComponent(name).path)) }
         let profileFiles = try file.subpathsOfDirectory(atPath: profile.path)
         #expect(!profileFiles.contains { $0.hasSuffix(".jsonl") })
+        let savedSessions = try file.subpathsOfDirectory(atPath: root.appendingPathComponent("sessions").path)
+        let advisor = MonitorAdvisor(root: root, environment: env); defer { advisor.cancel() }
+        var advice: String?, adviserFinished = false
+        #expect(advisor.request(.cpu(latest: 95, peak: 98, duration: 10)) { text in advice = text; adviserFinished = true })
+        #expect(!advisor.request(.weather(nowC: 22, forecastC: 12, minutesAhead: 60)) { _ in })
+        try await wait("独立 pi 建议") { adviserFinished }
+        #expect(advice == "气泡就绪")
+        #expect(try file.subpathsOfDirectory(atPath: root.appendingPathComponent("sessions").path) == savedSessions)
+        #expect(chat.lines.last?.text == "气泡就绪")
         stopped = false; chat.close { stopped = true }; try await wait("清理子进程") { stopped }
     }
 }

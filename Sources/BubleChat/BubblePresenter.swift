@@ -59,6 +59,9 @@ final class BubblePresenter {
         prefs.$value.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.draw() } }.store(in: &tokens)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification).sink { [weak self] _ in self?.draw() }.store(in: &tokens)
     }
+    func showMonitorAlert(_ text: String) {
+        feed.update(UUID(), text: text, final: true, now: clock, instant: true); wake()
+    }
     func preview() {
         feed.update(UUID(), text: "这是第一段。文字会在同一个气泡里逐字出现。\n\n这是第二段。上一段打完，下一段才开始。", final: true, now: clock); wake()
     }

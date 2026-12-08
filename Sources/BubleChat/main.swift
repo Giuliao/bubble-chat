@@ -15,6 +15,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var quitting = false
     lazy var prefs = BubblePreferences(root: session.root)
     lazy var bubbles = BubblePresenter(prefs: prefs, session: session)
+    lazy var monitors = MonitorCoordinator(root: session.root, show: { [weak self] in self?.bubbles.showMonitorAlert($0) })
+    private var monitorWindow: NSWindow?
+    @objc func monitorSettings() {
+        if monitorWindow == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: MonitorSettings(monitor: monitors)))
+            window.styleMask = [.titled, .closable]; window.title = "主动提醒"; window.isReleasedWhenClosed = false
+            window.level = .floating; window.center(); monitorWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true); monitorWindow?.makeKeyAndOrderFront(nil)
+    }
     private var preferencesWindow: NSWindow?
     @objc func settings() {
         if preferencesWindow == nil {
@@ -43,13 +53,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let appItem = NSMenuItem(), appMenu = NSMenu(title: "Buble Chat")
         let pref = appMenu.addItem(withTitle: "气泡设置…", action: #selector(settings), keyEquivalent: ","); pref.target = self
+        appMenu.addItem(withTitle: "主动提醒…", action: #selector(monitorSettings), keyEquivalent: "").target = self
         appMenu.addItem(.separator()); appMenu.addItem(withTitle: "退出 Buble Chat", action: #selector(quit), keyEquivalent: "q").target = self
         menu.addItem(appItem); appItem.submenu = appMenu; menu.addItem(editItem); editItem.submenu = edit; NSApp.mainMenu = menu
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: "Buble Chat")
         statusItem.button?.toolTip = "Buble Chat"
         let actions = NSMenu()
-        for (title, selector) in [("显示 / 隐藏聊天", #selector(toggle)), ("气泡设置…", #selector(settings)), ("打开配置目录", #selector(openConfig)), ("退出 Buble Chat", #selector(quit))] {
+        for (title, selector) in [("显示 / 隐藏聊天", #selector(toggle)), ("气泡设置…", #selector(settings)), ("主动提醒…", #selector(monitorSettings)), ("打开配置目录", #selector(openConfig)), ("退出 Buble Chat", #selector(quit))] {
             let item = actions.addItem(withTitle: title, action: selector, keyEquivalent: ""); item.target = self
         }
         statusItem.menu = actions
@@ -59,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.isReleasedWhenClosed = false
         panel.title = "Buble Chat"; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = NSHostingView(rootView: ChatOverlay(chat: session, settings: { [weak self] in self?.settings() }, hide: { [weak self] in self?.panel.orderOut(nil) }))
-        show(); session.connect()
+        show(); session.connect(); monitors.start()
     }
     func show() {
         NSApp.activate(ignoringOtherApps: true); panel.alphaValue = 0; panel.makeKeyAndOrderFront(nil)
@@ -71,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { show(); return true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !quitting else { return .terminateLater }; quitting = true
+        monitors.stop()
         session.close { DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) } }
         return .terminateLater
     }
