@@ -36,6 +36,12 @@ private final class CaptionPanel: NSPanel {
         label.textColor = .white; label.drawsBackground = false; label.isSelectable = false; label.lineBreakMode = .byWordWrapping
         clip.drawsBackground = false; clip.documentView = label; plate.addSubview(clip); contentView = plate
     }
+    private var colors: (BubbleColor, BubbleColor)?
+    func applyColors(_ options: BubbleOptions) {
+        if colors?.0 != options.bezelColor { contentView?.layer?.backgroundColor = options.bezelColor.native.cgColor }
+        if colors?.1 != options.textColor { label.textColor = options.textColor.native }
+        colors = (options.bezelColor, options.textColor)
+    }
     func measure(_ text: String, font: CGFloat, limit: CGFloat, maxHeight: CGFloat) -> CGSize {
         if label.stringValue != text { label.stringValue = text }
         if label.font?.pointSize != font { label.font = .systemFont(ofSize: font, weight: .medium) }
@@ -93,11 +99,14 @@ final class BubblePresenter {
     private func draw() {
         flush(); let opt = prefs.value.normalized
         let motion = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        feed.advance(now: clock, seconds: opt.seconds, rate: opt.charactersPerSecond, animate: motion)
+        feed.advance(now: clock, seconds: opt.seconds, rate: opt.charactersPerSecond, animate: motion, paragraphDelay: opt.paragraphDelay)
         let items = feed.visible, keys = Set(items.map(\.key))
         for key in Array(windows.keys) where !keys.contains(key) {
             guard let w = windows.removeValue(forKey: key) else { continue }; cached.removeValue(forKey: key); targets.removeValue(forKey: key)
-            NSAnimationContext.runAnimationGroup({ ctx in ctx.duration = motion ? 0.22 : 0; w.animator().alphaValue = 0 }, completionHandler: { w.orderOut(nil) })
+            let duration = opt.effectiveFadeDuration(reduceMotion: !motion)
+            if duration == 0 { w.orderOut(nil) } else {
+                NSAnimationContext.runAnimationGroup({ ctx in ctx.duration = duration; w.animator().alphaValue = 0 }, completionHandler: { w.orderOut(nil) })
+            }
         }
         if !feed.hasWork { timer?.invalidate(); timer = nil; return }
         guard let screen = NSScreen.screens.first else { return }; let area = screen.visibleFrame
@@ -105,6 +114,7 @@ final class BubblePresenter {
         let maxHeight = max(48, floor((area.height - 56) / 3))
         let sizes = items.map { item -> CGSize in
             let w = windows[item.key] ?? CaptionPanel(); windows[item.key] = w
+            w.applyColors(opt) // Paint even when the text and geometry cache is unchanged.
             if let c = cached[item.key], c.text == item.text, c.font == opt.fontSize, c.width == limit, c.height == maxHeight { return c.size }
             let size = w.measure(item.text, font: opt.fontSize, limit: limit, maxHeight: maxHeight); cached[item.key] = (item.text, opt.fontSize, limit, maxHeight, size); return size
         }

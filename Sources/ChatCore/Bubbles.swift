@@ -3,12 +3,29 @@ import CoreGraphics
 
 public enum BubbleAnchor: String, Codable, CaseIterable { case topLeft, topCenter, topRight, bottomLeft, bottomCenter, bottomRight }
 public enum BubbleFlow: String, Codable { case upward, downward }
+/// Fixed sRGB values are portable across light/dark appearance and app restarts.
+public struct BubbleColor: Codable, Equatable {
+    public var red, green, blue, alpha: Double
+    public init(_ red: Double, _ green: Double, _ blue: Double, _ alpha: Double = 1) {
+        self.red = red; self.green = green; self.blue = blue; self.alpha = alpha
+    }
+    var normalized: Self {
+        func unit(_ x: Double) -> Double { min(1, max(0, x)) }
+        return Self(unit(red), unit(green), unit(blue), unit(alpha))
+    }
+}
+
 public struct BubbleOptions: Codable, Equatable {
     public var anchor: BubbleAnchor = .bottomLeft
     public var flow: BubbleFlow = .upward
     public var seconds: Double = 6
     public var fontSize: Double = 24
     public var charactersPerSecond: Double = 32
+    public var paragraphDelay: Double = 0
+    public var fadeDuration: Double = 0.22
+    public var bezelColor = BubbleColor(0, 0, 0, 0.84)
+    public var textColor = BubbleColor(1, 1, 1)
+    public func effectiveFadeDuration(reduceMotion: Bool) -> Double { reduceMotion ? 0 : min(2, max(0, fadeDuration)) }
     public init() {}
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -17,11 +34,18 @@ public struct BubbleOptions: Codable, Equatable {
         seconds = try c.decodeIfPresent(Double.self, forKey: .seconds) ?? seconds
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? fontSize
         charactersPerSecond = try c.decodeIfPresent(Double.self, forKey: .charactersPerSecond) ?? charactersPerSecond
+        paragraphDelay = try c.decodeIfPresent(Double.self, forKey: .paragraphDelay) ?? paragraphDelay
+        fadeDuration = try c.decodeIfPresent(Double.self, forKey: .fadeDuration) ?? fadeDuration
+        bezelColor = try c.decodeIfPresent(BubbleColor.self, forKey: .bezelColor) ?? bezelColor
+        textColor = try c.decodeIfPresent(BubbleColor.self, forKey: .textColor) ?? textColor
     }
     public var normalized: Self {
         var copy = self
         copy.seconds = min(30, max(1, seconds)); copy.fontSize = min(36, max(16, fontSize))
-        copy.charactersPerSecond = min(80, max(8, charactersPerSecond)); return copy
+        copy.charactersPerSecond = min(80, max(8, charactersPerSecond))
+        copy.paragraphDelay = min(5, max(0, paragraphDelay)); copy.fadeDuration = effectiveFadeDuration(reduceMotion: false)
+        copy.bezelColor = bezelColor.normalized; copy.textColor = textColor.normalized
+        return copy
     }
 }
 
@@ -57,6 +81,7 @@ public struct BubbleFeed {
             if finishedTyping, holdFrom == nil { holdFrom = now }
         }
     }
+    private var lastParagraphEnd: (key: Key, time: TimeInterval)?
     public private(set) var visible: [Item] = [] // oldest first
     private var waiting: [Item] = [], knownCounts: [UUID: Int] = [:], finalized: [UUID] = []
     public init() {}
@@ -84,12 +109,21 @@ public struct BubbleFeed {
         for i in visible.indices { visible[i].complete = true }
         for i in waiting.indices { waiting[i].complete = true }; knownCounts.removeAll()
     }
-    public mutating func advance(now: TimeInterval, seconds: Double, rate: Double = 32, animate: Bool = true) {
-        for i in visible.indices { visible[i].tick(now, rate: rate, animate: animate) }
+    public mutating func advance(now: TimeInterval, seconds: Double, rate: Double = 32, animate: Bool = true, paragraphDelay: Double = 0) {
+        for i in visible.indices {
+            let previous = visible[i].holdFrom
+            visible[i].tick(now, rate: rate, animate: animate)
+            if !visible[i].instant, previous == nil, let t = visible[i].holdFrom { lastParagraphEnd = (visible[i].key, t) }
+        }
         visible.removeAll { $0.holdFrom.map { now - $0 >= seconds } ?? false }
         guard visible.count < 3, let next = waiting.first,
               next.instant || visible.allSatisfy(\.finishedTyping) else { return }
-        var item = waiting.removeFirst(); item.tick(now, rate: rate, animate: animate); visible.append(item)
+        // Keep the predecessor's completion time even after it has faded off screen.
+        if !next.instant, let end = lastParagraphEnd, end.key.message == next.key.message,
+           end.key.index + 1 == next.key.index, now < end.time + paragraphDelay { return }
+        var item = waiting.removeFirst(); item.tick(now, rate: rate, animate: animate)
+        if !item.instant, let t = item.holdFrom { lastParagraphEnd = (item.key, t) }
+        visible.append(item)
     }
     /// Markdown paragraphs use blank lines, not punctuation, soft line breaks, or a character limit.
     /// Preserve blank lines inside fenced code and treat Unicode paragraph separators as explicit breaks.
