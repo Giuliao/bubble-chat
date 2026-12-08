@@ -8,63 +8,109 @@ public struct BubbleOptions: Codable, Equatable {
     public var flow: BubbleFlow = .upward
     public var seconds: Double = 6
     public var fontSize: Double = 24
+    public var charactersPerSecond: Double = 32
     public init() {}
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        anchor = try c.decodeIfPresent(BubbleAnchor.self, forKey: .anchor) ?? anchor
+        flow = try c.decodeIfPresent(BubbleFlow.self, forKey: .flow) ?? flow
+        seconds = try c.decodeIfPresent(Double.self, forKey: .seconds) ?? seconds
+        fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? fontSize
+        charactersPerSecond = try c.decodeIfPresent(Double.self, forKey: .charactersPerSecond) ?? charactersPerSecond
+    }
     public var normalized: Self {
         var copy = self
         copy.seconds = min(30, max(1, seconds)); copy.fontSize = min(36, max(16, fontSize))
-        return copy
+        copy.charactersPerSecond = min(80, max(8, charactersPerSecond)); return copy
     }
 }
 
-/// Keyed by message + segment. A corrected or repeated RPC snapshot never replays an expired bubble.
+/// The network supplies full snapshots; the presentation clock reveals grapheme clusters independently.
 public struct BubbleFeed {
     public struct Key: Hashable { public let message: UUID; public let index: Int }
-    public struct Item { public let key: Key; public var text: String; public var complete: Bool; public var since: TimeInterval? }
+    public struct Item {
+        public let key: Key
+        public fileprivate(set) var text = "" // only the text already revealed on screen
+        fileprivate var target: [Character], count = 0, complete: Bool, instant: Bool
+        fileprivate var lastTick: TimeInterval?, credit = 0.0, holdFrom: TimeInterval?
+        fileprivate var finishedTyping: Bool { complete && count == target.count }
+        fileprivate mutating func revise(_ targetText: String, done: Bool) {
+            let new = Array(targetText)
+            guard new != target || complete != done else { return }
+            // A final authoritative correction may replace characters already presented.
+            if !new.starts(with: target.prefix(count)) {
+                let keep = zip(new, target.prefix(count)).prefix(while: { $0.0 == $0.1 }).count
+                text = String(new.prefix(keep)); count = keep; credit = 0
+            }
+            target = new; complete = done; holdFrom = nil
+        }
+        fileprivate mutating func tick(_ now: TimeInterval, rate: Double, animate: Bool) {
+            let remaining = target.count - count
+            if remaining > 0 {
+                let delta = min(0.25, max(0, now - (lastTick ?? now)))
+                credit += delta * rate
+                let step = !animate || instant ? remaining : min(remaining, lastTick == nil ? 1 : Int(credit))
+                text.append(contentsOf: target[count..<(count + step)]); count += step
+                credit = count == target.count ? 0 : max(0, credit - Double(step))
+            } else { credit = 0 }
+            lastTick = now
+            if finishedTyping, holdFrom == nil { holdFrom = now }
+        }
+    }
     public private(set) var visible: [Item] = [] // oldest first
-    private var waiting: [Item] = [], knownCounts: [UUID: Int] = [:]
-    private var lastAdmission: TimeInterval = -.infinity
+    private var waiting: [Item] = [], knownCounts: [UUID: Int] = [:], finalized: [UUID] = []
     public init() {}
     public var hasWork: Bool { !visible.isEmpty || !waiting.isEmpty }
-    public mutating func update(_ message: UUID, text: String, final: Bool, now: TimeInterval) {
-        let pieces = Self.parts(text, final: final)
-        let oldCount = knownCounts[message] ?? 0
+    public mutating func update(_ message: UUID, text: String, final: Bool, now: TimeInterval, instant: Bool = false) {
+        guard !finalized.contains(message) else { return }
+        let pieces = Self.parts(text, final: final), oldCount = knownCounts[message] ?? 0
         func revise(_ items: inout [Item]) {
             items.removeAll { $0.key.message == message && $0.key.index >= pieces.count }
             for i in items.indices where items[i].key.message == message {
-                let p = pieces[items[i].key.index]
-                if items[i].text != p.0 || items[i].complete != p.1 { items[i].since = now }
-                items[i].text = p.0; items[i].complete = p.1
+                let p = pieces[items[i].key.index]; items[i].revise(p.0, done: p.1)
             }
         }
         revise(&visible); revise(&waiting)
         for (i, p) in pieces.enumerated() where i >= oldCount {
-            waiting.append(Item(key: Key(message: message, index: i), text: p.0, complete: p.1, since: nil))
+            let item = Item(key: Key(message: message, index: i), target: Array(p.0), complete: p.1, instant: instant)
+            if instant { waiting.insert(item, at: 0) } else { waiting.append(item) }
         }
-        if final { knownCounts.removeValue(forKey: message) } else { knownCounts[message] = pieces.count }
+        if final {
+            knownCounts.removeValue(forKey: message); finalized.append(message)
+            if finalized.count > 64 { finalized.removeFirst() }
+        } else { knownCounts[message] = pieces.count }
     }
     public mutating func finishOpen(now: TimeInterval) {
-        for i in visible.indices where !visible[i].complete { visible[i].complete = true; visible[i].since = now }
+        for i in visible.indices { visible[i].complete = true }
         for i in waiting.indices { waiting[i].complete = true }; knownCounts.removeAll()
     }
-    public mutating func advance(now: TimeInterval, seconds: Double) {
-        visible.removeAll { $0.complete && now - ($0.since ?? now) >= seconds }
-        guard visible.count < 3, !waiting.isEmpty, visible.isEmpty || now - lastAdmission >= 0.32 else { return }
-        var item = waiting.removeFirst(); item.since = now; visible.append(item); lastAdmission = now
+    public mutating func advance(now: TimeInterval, seconds: Double, rate: Double = 32, animate: Bool = true) {
+        for i in visible.indices { visible[i].tick(now, rate: rate, animate: animate) }
+        visible.removeAll { $0.holdFrom.map { now - $0 >= seconds } ?? false }
+        guard visible.count < 3, let next = waiting.first,
+              next.instant || visible.allSatisfy(\.finishedTyping) else { return }
+        var item = waiting.removeFirst(); item.tick(now, rate: rate, animate: animate); visible.append(item)
     }
-    // Split on line endings, sentence endings and a grapheme-safe length bound. Periods inside decimals or URLs are not forced boundaries.
+    /// Markdown paragraphs use blank lines, not punctuation, soft line breaks, or a character limit.
+    /// Preserve blank lines inside fenced code and treat Unicode paragraph separators as explicit breaks.
     static func parts(_ text: String, final: Bool) -> [(String, Bool)] {
-        var result: [(String, Bool)] = [], buffer = "", length = 0
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").replacingOccurrences(of: "\u{2029}", with: "\n\n")
+        let lines = normalized.components(separatedBy: "\n")
+        var parts: [(String, Bool)] = [], buffer: [String] = []; var fence: (Character, Int)?
         func flush(_ done: Bool) {
-            let s = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !s.isEmpty { result.append((s, done)) }; buffer = ""; length = 0
+            let s = buffer.joined(separator: "\n").trimmingCharacters(in: .newlines)
+            if !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append((s, done)) }; buffer.removeAll(keepingCapacity: true)
         }
-        for c in text {
-            if c.isNewline { flush(true); continue }
-            if c.isWhitespace && buffer.last == "." { flush(true) }
-            buffer.append(c); length += 1
-            if "。！？!?".contains(c) || length >= 52 || (length >= 36 && c.isWhitespace) { flush(true) }
+        for (i, line) in lines.enumerated() {
+            let trim = line.trimmingCharacters(in: .whitespaces)
+            if trim.isEmpty, fence == nil { if i < lines.count - 1 { flush(true) }; continue }
+            buffer.append(line)
+            guard let char = trim.first, char == "`" || char == "~" else { continue }
+            let n = trim.prefix(while: { $0 == char }).count
+            if let f = fence { if char == f.0 && n >= f.1 && n == trim.count { fence = nil } }
+            else if n >= 3 { fence = (char, n) }
         }
-        flush(final); return result
+        flush(final); return parts
     }
 }
 

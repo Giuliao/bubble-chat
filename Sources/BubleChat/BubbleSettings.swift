@@ -21,6 +21,10 @@ struct BubbleSettings: View {
             LabeledContent("堆叠方向") { Picker("堆叠方向", selection: $prefs.value.flow) {
                 Text("↑ 从下往上").tag(BubbleFlow.upward); Text("↓ 从上往下").tag(BubbleFlow.downward)
             }.labelsHidden().pickerStyle(.segmented).frame(width: 215) }
+            LabeledContent("打字速度") {
+                Slider(value: $prefs.value.charactersPerSecond, in: 8...80, step: 1).frame(width: 130).accessibilityLabel("每秒字符数")
+                Text("\(Int(prefs.value.charactersPerSecond)) 字/秒").monospacedDigit().frame(width: 65, alignment: .trailing)
+            }
             LabeledContent("停留时间") {
                 Slider(value: $prefs.value.seconds, in: 1...30, step: 1).frame(width: 145).accessibilityLabel("停留秒数")
                 Text("\(Int(prefs.value.seconds)) 秒").monospacedDigit().frame(width: 46, alignment: .trailing)
