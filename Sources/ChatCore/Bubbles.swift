@@ -19,7 +19,16 @@ public struct BubbleOptions: Codable, Equatable {
     public var anchor: BubbleAnchor = .topLeft
     public var flow: BubbleFlow = .downward
     public var seconds: Double = 6
+    public static let letterSpacingRange = 0.0...8.0
+    public static let lineSpacingRange = 0.0...24.0
+    public static let textWidthRange = 160.0...960.0
+    public static let defaultCustomTextWidth = 480.0
+
     public var fontSize: Double = 24
+    public var letterSpacing: Double = 0
+    public var lineSpacing: Double = 0
+    /// Content width only, not including the background padding. nil keeps screen-based sizing.
+    public var maxTextWidth: Double?
     public var charactersPerSecond: Double = 32
     public var paragraphDelay: Double = 0
     public var fadeDuration: Double = 0.22
@@ -33,6 +42,9 @@ public struct BubbleOptions: Codable, Equatable {
         flow = try c.decodeIfPresent(BubbleFlow.self, forKey: .flow) ?? flow
         seconds = try c.decodeIfPresent(Double.self, forKey: .seconds) ?? seconds
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? fontSize
+        letterSpacing = try c.decodeIfPresent(Double.self, forKey: .letterSpacing) ?? letterSpacing
+        lineSpacing = try c.decodeIfPresent(Double.self, forKey: .lineSpacing) ?? lineSpacing
+        maxTextWidth = try c.decodeIfPresent(Double.self, forKey: .maxTextWidth)
         charactersPerSecond = try c.decodeIfPresent(Double.self, forKey: .charactersPerSecond) ?? charactersPerSecond
         paragraphDelay = try c.decodeIfPresent(Double.self, forKey: .paragraphDelay) ?? paragraphDelay
         fadeDuration = try c.decodeIfPresent(Double.self, forKey: .fadeDuration) ?? fadeDuration
@@ -44,8 +56,14 @@ public struct BubbleOptions: Codable, Equatable {
         copy.seconds = min(30, max(1, seconds)); copy.fontSize = min(36, max(16, fontSize))
         copy.charactersPerSecond = min(80, max(8, charactersPerSecond))
         copy.paragraphDelay = min(5, max(0, paragraphDelay)); copy.fadeDuration = effectiveFadeDuration(reduceMotion: false)
+        copy.letterSpacing = Self.clamp(letterSpacing, to: Self.letterSpacingRange, fallback: 0)
+        copy.lineSpacing = Self.clamp(lineSpacing, to: Self.lineSpacingRange, fallback: 0)
+        copy.maxTextWidth = maxTextWidth.map { Self.clamp($0, to: Self.textWidthRange, fallback: Self.defaultCustomTextWidth) }
         copy.bezelColor = bezelColor.normalized; copy.textColor = textColor.normalized
         return copy
+    }
+    private static func clamp(_ value: Double, to range: ClosedRange<Double>, fallback: Double) -> Double {
+        value.isFinite ? min(range.upperBound, max(range.lowerBound, value)) : fallback
     }
 }
 

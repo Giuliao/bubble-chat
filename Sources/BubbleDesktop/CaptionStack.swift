@@ -5,7 +5,11 @@ import ChatCore
 @MainActor public final class CaptionStack: NSView {
     public override var isFlipped: Bool { true }
     private struct Row { let key: BubbleFeed.Key; let text: NSAttributedString; let frame: CGRect; let alpha: Double }
-    private struct Measurement { let text: String; let font: CGFloat; let color: BubbleColor; let width: CGFloat; let attributed: NSAttributedString; let size: CGSize }
+    private struct Typography: Equatable {
+        let font, letterSpacing, lineSpacing, width: CGFloat
+        let color: BubbleColor
+    }
+    private struct Measurement { let text: String; let typography: Typography; let attributed: NSAttributedString; let size: CGSize }
     private var cache = [BubbleFeed.Key: Measurement]()
     private var rows: [Row] = []
     var rowFrames: [CGRect] { rows.map(\.frame) }
@@ -16,18 +20,27 @@ import ChatCore
 
     /// Returns the one window's desktop frame. Rows use top-down local coordinates.
     public func update(items: [BubbleFeed.Item], screen: CGRect, options o: BubbleOptions) -> CGRect {
-        let available = max(1, min(screen.width - 40, max(380, screen.width * 0.42), 630) - 2 * dx)
+        let autoWidth = min(max(380, screen.width * 0.42), 630) - 2 * dx
+        let available = max(1, min(screen.width - 40 - 2 * dx, o.maxTextWidth ?? autoWidth))
+        let typography = Typography(font: o.fontSize, letterSpacing: o.letterSpacing, lineSpacing: o.lineSpacing, width: available, color: o.textColor)
         let maxHeight = max(1, floor((screen.height - 40 - 2 * BubbleLayout.gap) / 3))
         var nextCache = [BubbleFeed.Key: Measurement]()
         let measures = items.map { item -> Measurement in
             let m: Measurement
-            if let c = cache[item.key], c.text == item.text, c.font == o.fontSize, c.color == o.textColor, c.width == available { m = c }
+            if let c = cache[item.key], c.text == item.text, c.typography == typography { m = c }
             else {
-                let attributed = NSAttributedString(string: item.text, attributes: [.font: NSFont.systemFont(ofSize: o.fontSize, weight: .medium), .foregroundColor: color(o.textColor)])
+                var attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: typography.font, weight: .medium), .foregroundColor: color(typography.color)]
+                if typography.letterSpacing != 0 { attributes[.kern] = typography.letterSpacing }
+                if typography.lineSpacing != 0 {
+                    let style = NSMutableParagraphStyle()
+                    style.lineSpacing = typography.lineSpacing
+                    attributes[.paragraphStyle] = style
+                }
+                let attributed = NSAttributedString(string: item.text, attributes: attributes)
                 let natural = max(1, ceil(attributed.size().width))
                 let w = min(natural, available)
                 let measured = attributed.boundingRect(with: CGSize(width: w, height: CGFloat.greatestFiniteMagnitude), options: flags)
-                m = Measurement(text: item.text, font: o.fontSize, color: o.textColor, width: available, attributed: attributed, size: CGSize(width: w + 2 * dx, height: ceil(measured.height) + 2 * dy))
+                m = Measurement(text: item.text, typography: typography, attributed: attributed, size: CGSize(width: w + 2 * dx, height: ceil(measured.height) + 2 * dy))
             }
             nextCache[item.key] = m; return m
         }
@@ -48,7 +61,7 @@ import ChatCore
         for row in rows where row.frame.intersects(dirtyRect) {
             ctx.saveGState(); defer { ctx.restoreGState() }
             ctx.setAlpha(row.alpha); ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-            let radius = min(row.frame.height / 2, (cache[row.key]?.font ?? 24) * 0.62)
+            let radius = min(row.frame.height / 2, (cache[row.key]?.typography.font ?? 24) * 0.62)
             let plate = NSBezierPath(roundedRect: row.frame, xRadius: radius, yRadius: radius)
             plate.addClip(); fill.setFill(); plate.fill()
             let area = row.frame.insetBy(dx: dx, dy: dy)
