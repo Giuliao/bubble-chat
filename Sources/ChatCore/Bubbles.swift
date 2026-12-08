@@ -16,8 +16,8 @@ public struct BubbleColor: Codable, Equatable {
 }
 
 public struct BubbleOptions: Codable, Equatable {
-    public var anchor: BubbleAnchor = .bottomLeft
-    public var flow: BubbleFlow = .upward
+    public var anchor: BubbleAnchor = .topLeft
+    public var flow: BubbleFlow = .downward
     public var seconds: Double = 6
     public var fontSize: Double = 24
     public var charactersPerSecond: Double = 32
@@ -54,6 +54,7 @@ public struct BubbleFeed {
     public struct Key: Hashable { public let message: UUID; public let index: Int }
     public struct Item {
         public let key: Key
+        public fileprivate(set) var opacity = 1.0
         public fileprivate(set) var text = "" // only the text already revealed on screen
         fileprivate var target: [Character], count = 0, complete: Bool, instant: Bool
         fileprivate var lastTick: TimeInterval?, credit = 0.0, holdFrom: TimeInterval?
@@ -109,13 +110,19 @@ public struct BubbleFeed {
         for i in visible.indices { visible[i].complete = true }
         for i in waiting.indices { waiting[i].complete = true }; knownCounts.removeAll()
     }
-    public mutating func advance(now: TimeInterval, seconds: Double, rate: Double = 32, animate: Bool = true, paragraphDelay: Double = 0) {
+    public mutating func advance(now: TimeInterval, seconds: Double, rate: Double = 32, animate: Bool = true, paragraphDelay: Double = 0, fadeDuration: Double = 0) {
         for i in visible.indices {
             let previous = visible[i].holdFrom
             visible[i].tick(now, rate: rate, animate: animate)
             if !visible[i].instant, previous == nil, let t = visible[i].holdFrom { lastParagraphEnd = (visible[i].key, t) }
         }
-        visible.removeAll { $0.holdFrom.map { now - $0 >= seconds } ?? false }
+        // Fading is part of the slot lifecycle. Never free a slot that still emits pixels.
+        for i in visible.indices {
+            guard let start = visible[i].holdFrom else { visible[i].opacity = 1; continue }
+            let elapsed = now - start - seconds
+            visible[i].opacity = elapsed < 0 ? 1 : (fadeDuration > 0 ? max(0, 1 - elapsed / fadeDuration) : 0)
+        }
+        visible.removeAll { $0.opacity <= 0 }
         guard visible.count < 3, let next = waiting.first,
               next.instant || visible.allSatisfy(\.finishedTyping) else { return }
         // Keep the predecessor's completion time even after it has faded off screen.
@@ -150,13 +157,15 @@ public struct BubbleFeed {
 
 /// AppKit coordinates; anchors place the whole stack, flow controls the order within it.
 public enum BubbleLayout {
+    public static let gap: CGFloat = 12
     public static func frames(sizes: [CGSize], screen: CGRect, anchor: BubbleAnchor, flow: BubbleFlow) -> [CGRect] {
-        let area = screen.insetBy(dx: 20, dy: 20), gap: CGFloat = 8
+        let area = screen.insetBy(dx: 20, dy: 20)
         let height = sizes.reduce(CGFloat(0)) { $0 + $1.height } + CGFloat(max(0, sizes.count - 1)) * gap
         var y: CGFloat
         switch anchor { case .topLeft, .topCenter, .topRight: y = max(area.minY, area.maxY - height); default: y = area.minY }
         var frames = Array(repeating: CGRect.zero, count: sizes.count)
-        for i in (flow == .upward ? Array(sizes.indices.reversed()) : Array(sizes.indices)) {
+        // In AppKit y increases upward: place the newest row at the lowest y for downward flow.
+        for i in (flow == .downward ? Array(sizes.indices.reversed()) : Array(sizes.indices)) {
             let s = sizes[i], x: CGFloat
             switch anchor { case .topLeft, .bottomLeft: x = area.minX; case .topRight, .bottomRight: x = area.maxX - s.width; default: x = area.midX - s.width / 2 }
             frames[i] = CGRect(x: x.rounded(), y: y.rounded(), width: s.width, height: s.height); y += s.height + gap

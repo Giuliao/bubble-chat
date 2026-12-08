@@ -7,7 +7,8 @@ let package = Package(
     products: [.executable(name: "BubleChat", targets: ["BubleChat"])],
     targets: [
         .target(name: "ChatCore"),
-        .executableTarget(name: "BubleChat", dependencies: ["ChatCore"]),
-        .testTarget(name: "ChatCoreTests", dependencies: ["ChatCore"])
+        .target(name: "BubbleDesktop", dependencies: ["ChatCore"]),
+        .executableTarget(name: "BubleChat", dependencies: ["ChatCore", "BubbleDesktop"]),
+        .testTarget(name: "ChatCoreTests", dependencies: ["ChatCore", "BubbleDesktop"])
     ]
 )

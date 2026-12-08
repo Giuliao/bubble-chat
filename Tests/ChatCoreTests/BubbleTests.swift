@@ -33,7 +33,7 @@ struct BubbleTests {
             for flow in [BubbleFlow.upward, .downward] {
                 let f = BubbleLayout.frames(sizes: sizes, screen: screen, anchor: anchor, flow: flow)
                 #expect(f.allSatisfy { screen.contains($0) }); #expect(!f[0].intersects(f[1]))
-                #expect((f[0].minY > f[1].minY) == (flow == .upward))
+                #expect((f[0].minY > f[1].minY) == (flow == .downward))
                 let union = f[0].union(f[1]); #expect(anchor.rawValue.hasPrefix("top") ? union.maxY == screen.maxY - 20 : union.minY == screen.minY + 20)
             }
         }
