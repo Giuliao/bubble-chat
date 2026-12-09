@@ -53,25 +53,53 @@ struct SettingsCard<Content: View>: View {
     }
 }
 
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case appearance = "文字与颜色", placement = "位置与打字", timing = "显示时间", monitors = "主动提醒", connection = "pi 连接"
+    var id: Self { self }
+    var isBubble: Bool { self == .appearance || self == .placement || self == .timing }
+    var icon: String {
+        switch self { case .appearance: return "textformat"; case .placement: return "rectangle.3.group"; case .timing: return "timer"; case .monitors: return "bell.badge"; case .connection: return "terminal" }
+    }
+}
+
+private final class PreferencesNavigation: ObservableObject { @Published var page: SettingsPage? = .appearance }
+
 struct AllSettings: View {
+    @StateObject private var navigation = PreferencesNavigation()
+    @StateObject private var coordinates = CoordinatesDraft()
     @ObservedObject var prefs: BubblePreferences
     let monitor: MonitorCoordinator
     @ObservedObject var connection: ConnectionDraft
     let preview, openFolder: () -> Void
     var body: some View {
-        VStack(spacing: 0) {
-            GeometryReader { proxy in
-                ScrollView(.vertical) {
-                    let layout = proxy.size.width >= 820 ? AnyLayout(HStackLayout(alignment: .top, spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-                    layout {
-                        BubbleSettings(prefs: prefs).frame(maxWidth: .infinity)
-                        VStack(alignment: .leading, spacing: 12) { MonitorSettings(monitor: monitor); piSection }.frame(maxWidth: .infinity)
-                    }.padding(16).frame(maxWidth: .infinity, alignment: .topLeading)
+        HStack(spacing: 0) {
+            List(selection: Binding(get: { navigation.page }, set: { if let page = $0 { navigation.page = page } })) {
+                Section("桌面气泡") {
+                    ForEach(SettingsPage.allCases.filter(\.isBubble)) { page in Label(page.rawValue, systemImage: page.icon).tag(page) }
                 }
-            }
+                Section("服务") {
+                    ForEach(SettingsPage.allCases.filter { !$0.isBubble }) { page in Label(page.rawValue, systemImage: page.icon).tag(page) }
+                }
+            }.listStyle(.sidebar).accessibilityLabel("设置分类").frame(width: 174)
             Divider()
-            HStack { Button("打开配置目录", action: openFolder); Spacer(); Button("预览冒泡", action: preview).buttonStyle(.borderedProminent) }.padding(12)
-        }.frame(minWidth: 430, minHeight: 340)
+            VStack(spacing: 0) {
+                ScrollView(.vertical) {
+                    let page = navigation.page ?? .appearance
+                    Group {
+                        switch page {
+                        case .appearance, .placement, .timing: BubbleSettings(page: page, prefs: prefs)
+                        case .monitors: MonitorSettings(monitor: monitor, draft: coordinates)
+                        case .connection: piSection
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .topLeading).padding(18)
+                }.id(navigation.page)
+                Divider()
+                HStack {
+                    Button("打开配置目录", action: openFolder); Spacer()
+                    if (navigation.page ?? .appearance).isBubble { Button("预览冒泡", action: preview).buttonStyle(.borderedProminent) }
+                }.padding(12)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }.frame(minWidth: 640, minHeight: 360)
     }
     private var piSection: some View {
         SettingsCard("pi 连接", symbol: "terminal") {

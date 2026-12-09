@@ -1,11 +1,15 @@
 import SwiftUI
 import ChatCore
 
-private final class CoordinatesDraft: ObservableObject { @Published var lat = ""; @Published var lon = "" }
+final class CoordinatesDraft: ObservableObject {
+    @Published var lat = ""
+    @Published var lon = ""
+    var initialized = false
+}
 
 struct MonitorSettings: View {
     @ObservedObject var monitor: MonitorCoordinator
-    @StateObject private var draft = CoordinatesDraft()
+    @ObservedObject var draft: CoordinatesDraft
     private var location: WeatherLocation? {
         func number(_ s: String) -> Double? { Double(s.trimmingCharacters(in: .whitespaces)) ?? s.floatingPointNumber }
         guard let lat = number(draft.lat), let lon = number(draft.lon) else { return nil }
@@ -36,6 +40,7 @@ struct MonitorSettings: View {
             Toggle("另外请求 pi 生成建议", isOn: $monitor.options.piAdviceEnabled)
             Text(monitor.configError ?? "先显示本地提醒；只把触发数值交给模型，不发送聊天或坐标。App 退出后不监控。").font(.caption).foregroundStyle(.secondary)
         }.onAppear {
+            guard !draft.initialized else { return }; draft.initialized = true
             draft.lat = monitor.options.latitude.map { String($0) } ?? ""
             draft.lon = monitor.options.longitude.map { String($0) } ?? ""
         }

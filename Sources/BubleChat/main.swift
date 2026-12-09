@@ -28,9 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             host.sizingOptions = []
             let window = NSWindow(contentViewController: host)
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]; window.title = "Buble Chat 设置"; window.isReleasedWhenClosed = false
-            window.contentMinSize = NSSize(width: 430, height: 340)
+            window.contentMinSize = NSSize(width: 640, height: 360)
             let room = (panel?.screen ?? NSScreen.main)?.visibleFrame.size ?? NSSize(width: 1100, height: 800)
-            window.setContentSize(NSSize(width: min(1020, room.width - 30), height: min(760, room.height - 64)))
+            window.setContentSize(NSSize(width: min(800, room.width - 30), height: min(480, room.height - 64)))
             window.level = .floating; window.center(); preferencesWindow = window
         }
         NSApp.activate(ignoringOtherApps: true); preferencesWindow?.makeKeyAndOrderFront(nil)

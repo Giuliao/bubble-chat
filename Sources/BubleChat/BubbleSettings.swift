@@ -10,8 +10,9 @@ extension BubbleColor {
     var native: NSColor { NSColor(srgbRed: red, green: green, blue: blue, alpha: alpha) }
 }
 
-/// No tabs, fixed-height containers or nested scroll views. All controls are present even when disabled.
+/// One detail page at a time; settings bindings remain shared across the sidebar.
 struct BubbleSettings: View {
+    let page: SettingsPage
     @ObservedObject var prefs: BubblePreferences
     private func color(_ key: WritableKeyPath<BubbleOptions, BubbleColor>) -> Binding<Color> {
         Binding(get: { Color(nsColor: prefs.value[keyPath: key].native) }, set: { selected in
@@ -21,6 +22,8 @@ struct BubbleSettings: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            switch page {
+            case .appearance:
             SettingsCard("文字与颜色", symbol: "textformat") {
                 adjustment("文字大小", $prefs.value.fontSize, in: 16...36, step: 1, unit: "pt")
                 adjustment("字距", $prefs.value.letterSpacing, in: BubbleOptions.letterSpacingRange, step: 0.5, unit: "pt")
@@ -31,15 +34,19 @@ struct BubbleSettings: View {
                 adjustment("文本最大宽度", Binding(get: { prefs.value.maxTextWidth ?? BubbleOptions.defaultCustomTextWidth }, set: { prefs.value.maxTextWidth = $0 }), in: BubbleOptions.textWidthRange, step: 10, unit: "pt", automatic: prefs.value.maxTextWidth == nil).disabled(prefs.value.maxTextWidth == nil)
                 HStack { ColorPicker("背景色", selection: color(\.bezelColor), supportsOpacity: true); Spacer(); ColorPicker("文字颜色", selection: color(\.textColor), supportsOpacity: true) }
             }
+            case .placement:
             SettingsCard("位置与打字", symbol: "rectangle.3.group") {
                 LabeledContent("屏幕位置") { Picker("屏幕位置", selection: $prefs.value.anchor) { ForEach(BubbleAnchor.allCases, id: \.self) { Text($0.title).tag($0) } }.labelsHidden().frame(maxWidth: 155) }
                 LabeledContent("堆叠方向") { Picker("堆叠方向", selection: $prefs.value.flow) { Text("↑ 向上").tag(BubbleFlow.upward); Text("↓ 向下").tag(BubbleFlow.downward) }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 155) }
                 adjustment("打字速度", $prefs.value.charactersPerSecond, in: 8...80, step: 1, unit: "字/秒")
             }
+            case .timing:
             SettingsCard("显示时间", symbol: "timer") {
                 adjustment("换段延迟", $prefs.value.paragraphDelay, in: 0...5, step: 0.1, unit: "秒").help("上一段打完到下一段开始的间隔")
                 adjustment("停留时间", $prefs.value.seconds, in: 1...30, step: 1, unit: "秒").help("整段打完后停留多久")
                 adjustment("淡出时长", $prefs.value.fadeDuration, in: 0...2, step: 0.02, unit: "秒").help("从开始变淡到消失的时间")
+            }
+            case .monitors, .connection: EmptyView()
             }
             if let error = prefs.problem { Text(error).font(.caption).foregroundColor(.orange) }
         }
