@@ -8,12 +8,23 @@ import ChatCore
         didSet {
             guard options != oldValue else { return }
             save()
-            if options.enabled != oldValue.enabled { refresh() } else { cancelAutomatic("settings_changed"); logOptions() }
+            cancelAutomatic("settings_changed")
+            if options.enabled != oldValue.enabled || options.learnHabits != oldValue.learnHabits {
+                activity = CompanionActivity()
+                flushHabits()
+                if options.enabled && options.learnHabits { loadHabitsIfNeeded() }
+            }
+            if options.enabled != oldValue.enabled { followForeground() }
+            logOptions()
         }
     }
     @Published private(set) var problem: String?
     private let file: URL, advisor: MonitorAdvisor, chat: ChatSession, show: (String, String) -> Void, showPreview: (String, String) -> Void
     private let log: DiagnosticLog
+    private let habitsFile: URL
+    private var activity = CompanionActivity(), habits = CompanionHabits()
+    private var habitsLoaded = false, habitsDirty = false, habitsWrite: DispatchWorkItem?
+    private var contextRevision = UUID()
     private lazy var diagnosticAdvisor = MonitorAdvisor(root: chat.root)
     private let workspace = NSWorkspace.shared
     private var attempt: String?
@@ -21,7 +32,6 @@ import ChatCore
     private lazy var focusEvents = FocusedWindowEvents { [weak self] pid in
         guard let self, self.sessionAvailable, ForegroundTitleReader.authorized,
               let app = self.workspace.frontmostApplication, app.processIdentifier == pid else { return }
-        self.cancelAutomatic("window_changed")
         self.consider(app, event: .windowFocused)
     }
     private var gate = CompanionGate(), generation = UUID(), running = false
@@ -33,13 +43,21 @@ import ChatCore
     init(chat: ChatSession, log: DiagnosticLog, show: @escaping (String, String) -> Void, preview: @escaping (String, String) -> Void) {
         self.chat = chat; self.log = log; self.show = show; self.showPreview = preview
         file = chat.root.appendingPathComponent("companion.json")
+        habitsFile = chat.root.appendingPathComponent("companion-habits.json")
         advisor = MonitorAdvisor(root: chat.root)
         options = ((try? JSONDecoder().decode(CompanionOptions.self, from: Data(contentsOf: file))) ?? CompanionOptions()).normalized
     }
-    func start() { running = true; refresh() }
-    func stop() { running = false; refresh(); diagnosticAdvisor.cancel() }
+    func start() {
+        running = true
+        if options.enabled && options.learnHabits { loadHabitsIfNeeded() }
+        subscribe()
+    }
+    func stop() {
+        running = false; cancelAutomatic("app_stopping"); listeners.removeAll(); focusEvents.stop()
+        flushHabits(); diagnosticAdvisor.cancel()
+    }
     private func logOptions() {
-        log.note("companion settings enabled=\(options.enabled) pi=\(options.usePi) probability_percent=\(Int((options.randomness * 100).rounded())) quiet_minutes=\(Int(options.quietMinutes)) title_opt_in=\(options.shareWindowTitle)")
+        log.note("companion settings enabled=\(options.enabled) pi=\(options.usePi) probability_percent=\(Int((options.randomness * 100).rounded())) quiet_minutes=\(Int(options.quietMinutes)) title_opt_in=\(options.shareWindowTitle) learn_habits=\(options.learnHabits)")
     }
     private func cancelAutomatic(_ reason: String) {
         if let attempt { log.note("companion id=\(attempt) canceled reason=\(reason) stage=\(advisor.isBusy ? "pi" : "wait_or_context")") }
@@ -47,24 +65,22 @@ import ChatCore
         pending?.cancel(); pending = nil; generation = UUID(); advisor.cancel()
     }
     private var chatAvailable: Bool { chat.phase == .ready || chat.phase == .offline }
-    private func refresh() {
-        cancelAutomatic(running ? "settings_changed" : "app_stopping"); listeners.removeAll(); focusEvents.stop()
+    private func subscribe() {
         logOptions()
-        guard running && options.enabled else { return }
         log.note("companion app_activation_listener_started")
         followForeground()
         let center = workspace.notificationCenter
         center.publisher(for: NSWorkspace.didActivateApplicationNotification).receive(on: DispatchQueue.main).sink { [weak self] n in
-            guard let self else { return }
-            self.cancelAutomatic("app_changed")
+            guard let self, self.options.enabled, self.sessionAvailable else { return }
             let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            self.followForeground(app)
             if let app { self.consider(app, event: .applicationActivated) }
-            else { self.log.note("companion event=app_activation ignored=no_app") }
+            self.followForeground()
         }.store(in: &listeners)
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             center.publisher(for: name).receive(on: DispatchQueue.main).sink { [weak self] _ in
-                guard let self else { return }; self.suspensions.insert(name); self.cancelAutomatic("session_suspended"); self.focusEvents.stop()
+                guard let self else { return }
+                self.suspensions.insert(name); self.cancelAutomatic("session_suspended"); self.focusEvents.stop()
+                self.activity = CompanionActivity(); self.flushHabits()
                 self.log.note("companion session_suspended")
             }.store(in: &listeners)
         }
@@ -77,23 +93,38 @@ import ChatCore
             if phase != .ready && phase != .offline { self?.cancelAutomatic("chat_busy") }
         }.store(in: &listeners)
     }
-    private func followForeground(_ suggested: NSRunningApplication? = nil) {
-        let app = suggested ?? workspace.frontmostApplication
-        guard running, options.enabled, sessionAvailable, let app,
-              let id = app.bundleIdentifier, CompanionContext(bundleID: id) != nil else {
-            focusEvents.stop(); return
-        }
+    private func category(_ app: NSRunningApplication) -> CompanionContext? {
+        CompanionActivity.category(bundleID: app.bundleIdentifier, regular: app.activationPolicy == .regular,
+                                   ownProcess: app.processIdentifier == ProcessInfo.processInfo.processIdentifier)
+    }
+    private func followForeground() {
+        guard running, options.enabled, sessionAvailable, let app = workspace.frontmostApplication,
+              category(app) != nil else { focusEvents.stop(); return }
         let status = focusEvents.follow(app.processIdentifier)
         if status != "already_subscribed" { log.note("companion ax=\(status)") }
     }
     private func consider(_ app: NSRunningApplication, event: CompanionEvent) {
         let signal = event == .applicationActivated ? "app_activation" : "window_focus"
-        guard sessionAvailable else { log.note("companion event=\(signal) ignored=session_suspended"); return }
-        guard let id = app.bundleIdentifier, let category = CompanionContext(bundleID: id) else {
-            log.note("companion event=\(signal) ignored=unsupported_app"); return
+        guard running, options.enabled, sessionAvailable else { return }
+        let uptime = now
+        guard let category = category(app) else {
+            activity.breakSequence()
+            cancelAutomatic("excluded_foreground")
+            log.note("companion event=\(signal) ignored=excluded_app")
+            return
         }
+        let date = Date()
+        let previousHabits = habits
+        guard activity.observe(category, event: event, process: app.processIdentifier, uptime: uptime, date: date,
+                               habits: &habits, learn: options.learnHabits) else { return }
+        contextRevision = UUID()
+        if previousHabits != habits { scheduleHabitsWrite() }
         let source = "companion event=\(signal) category=\(category.rawValue)"
         guard chatAvailable else { log.note("\(source) ignored=chat_busy"); return }
+        if let attempt {
+            log.note("\(source) id=\(attempt) context_updated stage=\(advisor.isBusy ? "pi" : "wait_or_context")")
+            return
+        }
         let delay: TimeInterval
         switch gate.decision(now: now, options: options, roll: .random(in: 0..<1), jitter: .random(in: 0...1)) {
         case .disabled: log.note("\(source) ignored=disabled"); return
@@ -101,28 +132,36 @@ import ChatCore
         case .sampledOut: log.note("\(source) ignored=random_draw"); return
         case let .scheduled(wait): delay = wait
         }
-        let token = generation, pid = app.processIdentifier, trace = UUID().uuidString
+        let token = generation, trace = UUID().uuidString
         attempt = trace
         log.note("\(source) id=\(trace) scheduled delay_seconds=\(Int(delay.rounded()))")
         pending = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) } catch { return }
-            guard let self, self.checkCurrent(token: token, pid: pid, trace: trace) else { return }
-            let tone = self.options.humor
+            guard let self, let foreground = self.currentForeground(token: token, trace: trace) else { return }
             guard self.options.usePi else {
                 self.log.note("companion id=\(trace) local_reply")
-                self.finishAttempt(); self.emit(self.local(category), trace: trace); return
+                self.finishAttempt(); self.emit(self.local(foreground.category), trace: trace); return
             }
             var title: String?
-            if self.options.sendsTitle(for: id) {
-                title = await ForegroundTitleReader.title(pid: pid)
-                guard self.checkCurrent(token: token, pid: pid, trace: trace) else { return }
+            if let id = foreground.app.bundleIdentifier, self.options.sendsTitle(for: id) {
+                let revision = self.contextRevision
+                title = await ForegroundTitleReader.title(pid: foreground.app.processIdentifier)
+                guard let current = self.currentForeground(token: token, trace: trace) else { return }
+                if current.app.processIdentifier != foreground.app.processIdentifier || self.contextRevision != revision { title = nil }
             }
+            let recent = self.activity.snapshot(at: self.now)
+            guard !recent.isEmpty else {
+                self.log.note("companion id=\(trace) discarded=no_recent_context")
+                self.finishAttempt(); return
+            }
+            let patterns = self.options.learnHabits ? self.habits.patterns(relatedTo: recent, at: Date()) : []
+            let prompt = CompanionSpeech.activityPrompt(recent, habits: patterns, humor: self.options.humor, title: title)
             self.gate.record(at: self.now)
-            self.log.note("companion id=\(trace) requesting_pi title_read=\(title != nil)")
-            let accepted = self.advisor.request(prompt: CompanionSpeech.contextPrompt(category, humor: tone, title: title, event: event), trace: { [log = self.log] status in
+            self.log.note("companion id=\(trace) requesting_pi signals=\(recent.count) patterns=\(patterns.count) title_read=\(title != nil)")
+            let accepted = self.advisor.request(prompt: prompt, trace: { [log = self.log] status in
                 log.note("pi source=companion id=\(trace) \(status)")
             }) { [weak self] text in
-                guard let self, self.checkCurrent(token: token, pid: pid, trace: trace) else { return }
+                guard let self, self.currentForeground(token: token, trace: trace) != nil else { return }
                 self.finishAttempt()
                 guard let text else { return }
                 switch CompanionSpeech.classify(text) {
@@ -137,17 +176,14 @@ import ChatCore
         }
     }
     private func finishAttempt() { attempt = nil; pending = nil }
-    private func checkCurrent(token: UUID, pid: pid_t, trace: String) -> Bool {
-        guard generation == token else { return false } // already logged by cancelAutomatic
-        guard canSpeak(token: token, pid: pid) else {
-            log.note("companion id=\(trace) discarded=context_changed")
-            finishAttempt(); return false
+    private func currentForeground(token: UUID, trace: String) -> (app: NSRunningApplication, category: CompanionContext)? {
+        guard generation == token else { return nil } // already logged by cancelAutomatic
+        guard running, options.enabled, sessionAvailable, chatAvailable, let app = workspace.frontmostApplication,
+              let category = category(app) else {
+            log.note("companion id=\(trace) discarded=context_unavailable")
+            finishAttempt(); return nil
         }
-        return true
-    }
-    private func canSpeak(token: UUID, pid: pid_t) -> Bool {
-        running && options.enabled && sessionAvailable && generation == token && workspace.frontmostApplication?.processIdentifier == pid
-            && (chat.phase == .ready || chat.phase == .offline)
+        return (app, category)
     }
     private func local(_ context: CompanionContext) -> String {
         let n = Int.random(in: 0...1)
@@ -175,6 +211,52 @@ import ChatCore
             self.showPreview("pi 已返回回复。", trace)
         }
     }
+    private func loadHabitsIfNeeded() {
+        guard !habitsLoaded else { return }
+        habitsLoaded = true
+        do {
+            habits = try JSONDecoder().decode(CompanionHabits.self, from: Data(contentsOf: habitsFile))
+            let previous = habits
+            habits.prune(at: Date())
+            if previous != habits { scheduleHabitsWrite() }
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            // No summary yet.
+        } catch {
+            log.note("companion habits_load_failed")
+        }
+    }
+    private func scheduleHabitsWrite() {
+        habitsDirty = true
+        guard habitsWrite == nil else { return }
+        let work = DispatchWorkItem { [weak self] in self?.flushHabits() }
+        habitsWrite = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: work)
+    }
+    private func flushHabits() {
+        habitsWrite?.cancel(); habitsWrite = nil
+        guard habitsDirty else { return }
+        do {
+            try FileManager.default.createDirectory(at: habitsFile.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            let data = try JSONEncoder().encode(habits)
+            try data.write(to: habitsFile, options: .atomic)
+            habitsDirty = false
+        } catch { log.note("companion habits_save_failed") }
+    }
+    func clearHabits() {
+        cancelAutomatic("habits_cleared")
+        activity = CompanionActivity(); habits = CompanionHabits()
+        habitsWrite?.cancel(); habitsWrite = nil; habitsDirty = false; habitsLoaded = true
+        do {
+            do { try FileManager.default.removeItem(at: habitsFile) }
+            catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile { }
+            problem = nil
+            log.note("companion habits_cleared")
+        } catch {
+            problem = "习惯摘要未能从磁盘清除。"
+            log.note("companion habits_clear_failed")
+        }
+    }
     private func save() {
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -189,7 +271,7 @@ struct CompanionSettings: View {
     var body: some View {
         SettingsCard("随口聊", symbol: "sparkles") {
             Toggle("偶尔说一句", isOn: $companion.options.enabled)
-            Text("自动跟随受支持的前台应用。授予辅助功能权限后，也能感知同一个应用内的窗口切换，无需逐个选择应用。不读取网页正文、按键或输入框。")
+            Text("自动串联常规前台应用的切换，无需逐个选择。授予辅助功能权限后，也能感知窗口焦点变化。不读页面正文、按键或输入框。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             LabeledContent("幽默度") {
@@ -204,11 +286,18 @@ struct CompanionSettings: View {
                 Slider(value: $companion.options.quietMinutes, in: 2...30, step: 1).accessibilityLabel("最短静默分钟")
                 Text("\(Int(companion.options.quietMinutes)) 分钟").monospacedDigit().frame(width: 62)
             }
-            Text("符合条件的切换按概率抽样，随机等 12–60 秒。等待期间切换或开始聊天则取消；不会定时截屏，也不会一直说话。")
+            Text("抽中后随机等 12–60 秒，继续把常规应用切换串进同一段上下文，不重新抽签。开始手动聊天、休眠或进入排除的应用时取消。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Toggle("由 pi 生成（默认）", isOn: $companion.options.usePi)
-            Text("默认只发事件类型、应用类别和幽默度；pi 不可用或没什么合适的话时保持安静。")
-                .font(.caption).foregroundStyle(.secondary)
+            Text("默认只发送最近 5 分钟内最多 8 条事件的类别和顺序，应用用临时编号代替，不发送应用名。没合适的话题时 pi 可以不说话。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Toggle("学习常用应用类别的切换组合", isOn: $companion.options.learnHabits)
+                Spacer()
+                Button("清除习惯摘要") { companion.clearHabits() }
+            }
+            Text("本机只保存最近 7 天的类别组合计数，不保存操作流水；让 pi 生成时，最多附两条与当前情境相关的重复组合。关闭后停止学习和使用，也可以随时清除旧摘要。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             Button("检查或请求辅助功能权限") { ForegroundTitleReader.requestAuthorization() }
             Toggle("也把窗口标题发送给 pi", isOn: $companion.options.shareWindowTitle)

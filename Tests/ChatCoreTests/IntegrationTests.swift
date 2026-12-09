@@ -70,7 +70,12 @@ struct IntegrationTests {
         #expect(advice == "气泡就绪")
         adviserFinished = false; advice = nil
         var trace: [String] = []
-        #expect(advisor.request(prompt: CompanionSpeech.contextPrompt(.browser, humor: 2), trace: { trace.append($0) }) { text in advice = text; adviserFinished = true })
+        var context = CompanionActivity(), habits = CompanionHabits()
+        let date = Date()
+        context.observe(.coding, event: .applicationActivated, process: 101, uptime: 1, date: date, habits: &habits, learn: false)
+        context.observe(.browser, event: .applicationActivated, process: 102, uptime: 10, date: date, habits: &habits, learn: false)
+        let prompt = CompanionSpeech.activityPrompt(context.snapshot(at: 12), habits: [], humor: 2)
+        #expect(advisor.request(prompt: prompt, trace: { trace.append($0) }) { text in advice = text; adviserFinished = true })
         try await wait("独立 pi 随口聊") { adviserFinished }
         #expect(advice == "气泡就绪")
         #expect(trace == ["child_started", "prompt_queued", "rpc_accepted", "reply_received"])
