@@ -121,6 +121,7 @@ import ChatCore
         if previousHabits != habits { scheduleHabitsWrite() }
         let source = "companion event=\(signal) category=\(category.rawValue)"
         guard chatAvailable else { log.note("\(source) ignored=chat_busy"); return }
+        guard options.usePi else { log.note("\(source) ignored=pi_disabled"); return }
         if let attempt {
             log.note("\(source) id=\(attempt) context_updated stage=\(advisor.isBusy ? "pi" : "wait_or_context")")
             return
@@ -156,13 +157,6 @@ import ChatCore
             guard cue != nil || hasTitle else {
                 self.log.note("companion id=\(trace) ignored=weak_context")
                 self.finishAttempt(); return
-            }
-            if !self.options.usePi {
-                self.finishAttempt()
-                if let cue, case let .line(line) = CompanionSpeech.review(CompanionSpeech.localObservation(cue.kind, humor: self.options.humor), recentLines: self.recentLines) {
-                    self.emit(line, trace: trace)
-                } else { self.log.note("companion id=\(trace) local_reply_filtered") }
-                return
             }
             let patterns = self.options.learnHabits ? self.habits.patterns(relatedTo: recent, at: Date()) : []
             let prompt = CompanionSpeech.activityPrompt(recent, habits: patterns, humor: self.options.humor, title: title, cue: cue)
@@ -208,7 +202,7 @@ import ChatCore
     func preview() {
         let trace = UUID().uuidString
         log.note("self_test id=\(trace) local_bubble")
-        showPreview(CompanionSpeech.localObservation(.quickReturn, humor: options.humor), trace)
+        showPreview("这是一条测试气泡，没有请求 pi。", trace)
     }
     func testPi() {
         guard !diagnosticAdvisor.isBusy else { log.note("self_test pi_already_running"); return }
@@ -298,8 +292,8 @@ struct CompanionSettings: View {
             }
             Text("抽中后随机等 12–60 秒，继续把常规应用切换串进同一段上下文，不重新抽签。开始手动聊天、休眠或进入排除的应用时取消。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Toggle("由 pi 生成（默认）", isOn: $companion.options.usePi)
-            Text("有可用线索才请 pi 开口，例如短暂离开后回来。默认最多发送近 5 分钟的 8 条类别与顺序，以及用前台停留推算的粗略线索；不发送应用名或精确时间。套话、说教和相似回复不展示。")
+            Toggle("允许 pi 主动发起闲聊", isOn: $companion.options.usePi)
+            Text("用行为线索找一个能接着聊的话题，而不是点评操作。线索不足就安静，关闭后不会用本地固定话术代替。可在「主动消息」选择「接着聊」。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Toggle("学习常用应用类别的切换组合", isOn: $companion.options.learnHabits)
@@ -320,7 +314,7 @@ struct CompanionSettings: View {
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 if let problem = companion.problem { Text(problem).foregroundStyle(.orange) }
-                Spacer(); Button("预览一句（本地）") { companion.preview() }
+                Spacer(); Button("预览气泡（本地）") { companion.preview() }
             }
         }
     }

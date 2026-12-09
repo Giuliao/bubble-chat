@@ -69,11 +69,14 @@ public final class ChatSession: ObservableObject {
             self.fail("pi 未响应 \(name)。请检查配置或重新连接。")
         }
     }
-    public func send(_ input: String) {
+    @discardableResult public func send(_ input: String, replyingTo message: ActivityMessage? = nil) -> Bool {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard phase == .ready, !text.isEmpty else { return }
+        guard phase == .ready, child != nil, !text.isEmpty else { return false }
+        let quote = message.flatMap { $0.source == .conversation ? String($0.text.prefix(120)) : nil }
+        let wire = ChatLine.userPrompt(text, quote: quote)
         progress = "等待模型"; lastIssue = nil; lastStatus = nil; receivedText = false
-        lines.append(ChatLine("user", text)); phase = .generating; notice = nil; command("prompt", message: text)
+        lines.append(ChatLine("user", text, quote: quote)); phase = .generating; notice = nil; command("prompt", message: wire)
+        return true
     }
     public func abort() { guard phase == .generating else { return }; phase = .stopping; command("abort") }
     public func newSession() { guard phase == .ready else { return }; phase = .connecting; notice = nil; command("new_session") }
@@ -103,7 +106,7 @@ public final class ChatSession: ObservableObject {
             case "get_messages":
                 lines = (data["messages"] as? [Object] ?? []).compactMap { message in
                     guard let role = message["role"] as? String, ["user", "assistant"].contains(role) else { return nil }
-                    let text = textContent(message); return text.isEmpty ? nil : ChatLine(role, text)
+                    let text = textContent(message); return text.isEmpty ? nil : ChatLine.restored(role, text)
                 }; phase = .ready
             case "new_session": if data["cancelled"] as? Bool != true { lines = [] }; phase = .ready
             case "prompt": if data["disposition"] as? String == "handled" { phase = .ready }

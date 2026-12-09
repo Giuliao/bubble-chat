@@ -10,11 +10,12 @@ struct CompanionActivityTests {
         #expect(CompanionSpeech.review("你是不是卡住了，还是想换个脑子？", recentLines: []) == .rejected(.speculation))
         #expect(CompanionSpeech.review("要不先专注五分钟，效率会更高。", recentLines: []) == .rejected(.coaching))
         #expect(CompanionSpeech.review("忙归忙，有需要就叫我。", recentLines: []) == .rejected(.boilerplate))
-        let line = "刚才那一段很像括号：合上以后，原句还能接着读。"
+        #expect(CompanionSpeech.review("刚才那一段很像括号：合上以后，原句还能接着读。", recentLines: []) == .rejected(.narration))
+        let line = "我还挺喜欢那种只解释‘为什么’的代码注释。你喜欢哪种注释？"
         #expect(CompanionSpeech.review(line, recentLines: []) == .line(line))
-        #expect(CompanionSpeech.review("刚才那段很像个括号，合上以后原句还能接着读。", recentLines: [line]) == .rejected(.repeated))
+        #expect(CompanionSpeech.review("我也挺喜欢那种只解释为什么的代码注释，你喜欢哪种注释？", recentLines: [line]) == .rejected(.repeated))
         #expect(CompanionSpeech.review("SKIP。", recentLines: []) == .skip)
-        #expect(CompanionSpeech.review(String(repeating: "字", count: 50), recentLines: []) == .rejected(.format))
+        #expect(CompanionSpeech.review(String(repeating: "字", count: 71), recentLines: []) == .rejected(.format))
     }
 
     @Test func regularAppsAreEligibleWithoutBroadeningTitleConsent() {

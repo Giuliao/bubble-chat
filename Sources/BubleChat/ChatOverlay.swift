@@ -14,6 +14,7 @@ private struct DragStrip: NSViewRepresentable {
 final class Composer: ObservableObject {
     @Published var text = ""
     @Published var showingActivity = false
+    @Published var replyingTo: ActivityMessage?
 }
 
 struct ChatOverlay: View {
@@ -70,6 +71,10 @@ struct ChatOverlay: View {
                             ForEach(chat.lines) { line in
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(line.role == "user" ? "你" : "PI").font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(line.role == "user" ? .secondary : mint)
+                                    if let quote = line.quote {
+                                        Label { Text(verbatim: quote).lineLimit(2) } icon: { Image(systemName: "quote.opening") }
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
                                     Text(verbatim: line.text).font(.system(size: 14)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                                 }.padding(.horizontal, 12).padding(.vertical, 9)
                                 .background(Color.white.opacity(line.role == "user" ? 0.07 : 0.035), in: RoundedRectangle(cornerRadius: 12))
@@ -83,8 +88,17 @@ struct ChatOverlay: View {
             if let message = chat.notice {
                 Text(verbatim: message).font(.caption).foregroundColor(.orange).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 4)
             }
+            if let message = composer.replyingTo {
+                HStack {
+                    Label { Text(verbatim: message.text).lineLimit(1) } icon: { Image(systemName: "quote.opening") }
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button { composer.replyingTo = nil } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).help("取消引用").accessibilityLabel("取消引用")
+                }.padding(.horizontal, 16).padding(.top, 4)
+            }
             HStack(spacing: 10) {
-                TextField("给 pi 发消息…", text: $composer.text).textFieldStyle(.plain).focused($editing).onSubmit { send() }
+                TextField(composer.replyingTo == nil ? "给 pi 发消息…" : "接着聊…", text: $composer.text).textFieldStyle(.plain).focused($editing).onSubmit { send() }
                 switch chat.phase {
                 case .generating, .stopping:
                     Button { chat.abort() } label: { Image(systemName: "stop.fill") }.disabled(chat.phase == .stopping).help("停止生成").accessibilityLabel("停止生成")
@@ -114,6 +128,13 @@ struct ChatOverlay: View {
                                     Text(message.source == .monitor ? "提醒" : "PI").foregroundStyle(mint)
                                     Spacer()
                                     Text(message.date, format: .dateTime.month().day().hour().minute()).foregroundStyle(.secondary)
+                                    if message.source == .conversation {
+                                        Button("接着聊") {
+                                            composer.replyingTo = message
+                                            composer.showingActivity = false
+                                        }.buttonStyle(.plain).foregroundStyle(mint)
+                                            .help("发送时仅引用这一句，不附带观察记录")
+                                    }
                                 }.font(.caption2)
                                 Text(verbatim: message.text).font(.system(size: 14)).textSelection(.enabled)
                             }.frame(maxWidth: .infinity, alignment: .leading)
@@ -128,5 +149,8 @@ struct ChatOverlay: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     private var canSend: Bool { chat.phase == .ready && !composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private func send() { guard canSend else { return }; chat.send(composer.text); composer.text = ""; editing = true }
+    private func send() {
+        guard canSend, chat.send(composer.text, replyingTo: composer.replyingTo) else { return }
+        composer.text = ""; composer.replyingTo = nil; editing = true
+    }
 }

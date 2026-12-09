@@ -9,7 +9,7 @@ public struct ActivityMessage: Identifiable, Codable, Equatable {
     public let text: String
 }
 
-/// Local-only record of proactively delivered messages. Never used as pi conversation context.
+/// Local record of proactive messages. Only an explicitly selected conversation message can be quoted on send.
 @MainActor public final class ActivityHistory: ObservableObject {
     public static let capacity = 200
     @Published public private(set) var messages: [ActivityMessage] = []

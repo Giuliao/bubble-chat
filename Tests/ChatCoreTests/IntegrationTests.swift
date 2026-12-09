@@ -79,7 +79,8 @@ struct IntegrationTests {
         let prompt = CompanionSpeech.activityPrompt(context.snapshot(at: 112), habits: [], humor: 2, cue: cue)
         #expect(advisor.request(prompt: prompt, trace: { trace.append($0) }) { text in advice = text; adviserFinished = true })
         try await wait("独立 pi 随口聊") { adviserFinished }
-        #expect(CompanionSpeech.review(advice ?? "", recentLines: []) == .line("刚才那一段很像括号：合上以后，原句还能接着读。"))
+        let opener = "我还挺喜欢那种只解释“为什么”的代码注释。你喜欢哪种注释？"
+        #expect(CompanionSpeech.review(advice ?? "", recentLines: []) == .line(opener))
         #expect(trace == ["child_started", "prompt_queued", "rpc_accepted", "reply_received"])
         adviserFinished = false; advice = nil; trace.removeAll()
         #expect(advisor.request(prompt: prompt + "\nquality-reject-demo", trace: { trace.append($0) }) { text in advice = text; adviserFinished = true })
@@ -98,6 +99,24 @@ struct IntegrationTests {
         #expect(advice == "气泡就绪")
         #expect(try file.subpathsOfDirectory(atPath: root.appendingPathComponent("sessions").path) == savedSessions)
         #expect(chat.lines.last?.text == "气泡就绪")
+
+        let activity = ActivityHistory(root: root)
+        activity.record(opener, source: .conversation)
+        activity.record("不应随回复发送的另一条消息", source: .conversation)
+        let selected = try #require(activity.messages.first)
+        let userReply = "为什么偏爱这种？"
+        #expect(!chat.send("  ", replyingTo: selected))
+        #expect(chat.send(userReply, replyingTo: selected))
+        #expect(chat.lines.last?.text == userReply && chat.lines.last?.quote == opener)
+        try await wait("接着聊", session: chat) { chat.phase == .ready }
+        let followUp = "我更喜欢解释缘由的，过几个月回来看还知道自己为什么这么写。"
+        #expect(chat.lines.last?.text == followUp)
+        stopped = false; chat.close { stopped = true }; try await wait("退出引用会话") { stopped }
+        chat = ChatSession(root: root, environment: env)
+        chat.connect(); try await wait("恢复带引用的会话", session: chat) { chat.phase == .ready }
+        #expect(chat.lines.dropLast().last?.text == userReply && chat.lines.dropLast().last?.quote == opener)
+        #expect(chat.lines.last?.text == followUp)
+        #expect(activity.messages.count == 2)
         stopped = false; chat.close { stopped = true }; try await wait("清理子进程") { stopped }
     }
 }

@@ -17,8 +17,17 @@ class Model(BaseHTTPRequestHandler):
             self.send_response(503); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data); return
         prompt = str(request['messages'][-1])
         slow = 'cancel-demo' in prompt
-        if '可用的具体线索' in prompt:
-            chunks = ('从别的窗口转到浏览器，', '是要查东西，还是单纯换个脑子？') if 'quality-reject-demo' in prompt else ('刚才那一段很像括号：', '合上以后，原句还能接着读。')
+        if '接着聊：以下 JSON' in prompt:
+            content = request['messages'][-1]['content']
+            if isinstance(content, list):
+                content = ''.join(block.get('text', '') for block in content)
+            data = json.loads(content.split('\n', 1)[1])
+            if data == {'quote': '我还挺喜欢那种只解释“为什么”的代码注释。你喜欢哪种注释？', 'reply': '为什么偏爱这种？'}:
+                chunks = ('我更喜欢解释缘由的，', '过几个月回来看还知道自己为什么这么写。')
+            else:
+                chunks = ('引用', '不匹配')
+        elif '可用的具体线索' in prompt:
+            chunks = ('从别的窗口转到浏览器，', '是要查东西，还是单纯换个脑子？') if 'quality-reject-demo' in prompt else ('我还挺喜欢那种只解释“为什么”的代码注释。', '你喜欢哪种注释？')
         else:
             chunks = ('气泡', '就绪')
         self.send_response(200)
