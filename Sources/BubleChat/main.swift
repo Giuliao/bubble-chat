@@ -19,21 +19,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var prefs = BubblePreferences(root: session.root)
     lazy var bubbles = BubblePresenter(prefs: prefs, session: session)
     lazy var monitors = MonitorCoordinator(root: session.root, show: { [weak self] in self?.bubbles.showMonitorAlert($0) })
-    private var monitorWindow: NSWindow?
-    @objc func monitorSettings() {
-        if monitorWindow == nil {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: MonitorSettings(monitor: monitors)))
-            window.styleMask = [.titled, .closable]; window.title = "主动提醒"; window.isReleasedWhenClosed = false
-            window.level = .floating; window.center(); monitorWindow = window
-        }
-        NSApp.activate(ignoringOtherApps: true); monitorWindow?.makeKeyAndOrderFront(nil)
-    }
     private var preferencesWindow: NSWindow?
     @objc func settings() {
         if preferencesWindow == nil {
-            let content = NSHostingController(rootView: BubbleSettings(prefs: prefs, preview: { [weak self] in self?.bubbles.preview() }))
-            let window = NSWindow(contentViewController: content)
-            window.styleMask = [.titled, .closable]; window.title = "气泡设置"; window.isReleasedWhenClosed = false
+            let view = AllSettings(prefs: prefs, monitor: monitors, connection: ConnectionDraft(root: session.root),
+                                   preview: { [weak self] in self?.bubbles.preview() }, openFolder: { [weak self] in self?.openConfig() })
+            let host = NSHostingController(rootView: view)
+            host.sizingOptions = []
+            let window = NSWindow(contentViewController: host)
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]; window.title = "Buble Chat 设置"; window.isReleasedWhenClosed = false
+            window.contentMinSize = NSSize(width: 430, height: 340)
+            let room = (panel?.screen ?? NSScreen.main)?.visibleFrame.size ?? NSSize(width: 1100, height: 800)
+            window.setContentSize(NSSize(width: min(1020, room.width - 30), height: min(760, room.height - 64)))
             window.level = .floating; window.center(); preferencesWindow = window
         }
         NSApp.activate(ignoringOtherApps: true); preferencesWindow?.makeKeyAndOrderFront(nil)
@@ -55,15 +52,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             edit.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
         }
         let appItem = NSMenuItem(), appMenu = NSMenu(title: "Buble Chat")
-        let pref = appMenu.addItem(withTitle: "气泡设置…", action: #selector(settings), keyEquivalent: ","); pref.target = self
-        appMenu.addItem(withTitle: "主动提醒…", action: #selector(monitorSettings), keyEquivalent: "").target = self
+        let pref = appMenu.addItem(withTitle: "设置…", action: #selector(settings), keyEquivalent: ","); pref.target = self
         appMenu.addItem(.separator()); appMenu.addItem(withTitle: "退出 Buble Chat", action: #selector(quit), keyEquivalent: "q").target = self
         menu.addItem(appItem); appItem.submenu = appMenu; menu.addItem(editItem); editItem.submenu = edit; NSApp.mainMenu = menu
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: "Buble Chat")
         statusItem.button?.toolTip = "Buble Chat"
         let actions = statusMenu
-        for (title, selector) in [("显示 / 隐藏聊天", #selector(toggle)), ("气泡设置…", #selector(settings)), ("主动提醒…", #selector(monitorSettings)), ("打开配置目录", #selector(openConfig)), ("退出 Buble Chat", #selector(quit))] {
+        for (title, selector) in [("显示 / 隐藏聊天", #selector(toggle)), ("设置…", #selector(settings)), ("打开配置目录", #selector(openConfig)), ("退出 Buble Chat", #selector(quit))] {
             let item = actions.addItem(withTitle: title, action: selector, keyEquivalent: ""); item.target = self
         }
         _ = StatusMenuPlacement.prepare(statusMenu)

@@ -5,7 +5,7 @@ public struct ChatFailure: LocalizedError {
     public init(_ text: String) { errorDescription = text }
 }
 
-public struct Configuration: Decodable {
+public struct Configuration: Decodable, Equatable {
     public static var defaultRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/buble-chat", isDirectory: true)
     }
@@ -26,6 +26,19 @@ public struct Configuration: Decodable {
         }
         do { return try JSONDecoder().decode(Self.self, from: Data(contentsOf: file)) }
         catch { throw ChatFailure("无法读取 \(file.path)：\(error.localizedDescription)") }
+    }
+
+    /// Update only the four app-owned connection keys. Never edit the shared pi profile.
+    public func saveConnection(at root: URL) throws {
+        let file = root.appendingPathComponent("app.json")
+        let data = try Data(contentsOf: file)
+        guard var json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw ChatFailure("app.json 不是有效的配置对象，未写入。") }
+        for (key, text) in [("piPath", piPath), ("piAgentDir", piAgentDir), ("model", model)] {
+            let v = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if v.isEmpty { json.removeValue(forKey: key) } else { json[key] = v }
+        }
+        if let loadPiExtensions { json["loadPiExtensions"] = loadPiExtensions } else { json.removeValue(forKey: "loadPiExtensions") }
+        try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]).write(to: file, options: .atomic)
     }
 
     public func launch(root: URL, environment: [String: String] = ProcessInfo.processInfo.environment, isolatedAdvice: Bool = false) throws -> Process {

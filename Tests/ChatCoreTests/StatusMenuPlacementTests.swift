@@ -17,7 +17,7 @@ struct StatusMenuPlacementTests {
     @MainActor @Test func coldClickAndSecondClickMatchWithNativeMenu() {
         // Use an NSMenu which has never been presented, not a precomputed menu width.
         _ = NSApplication.shared
-        let menu = NSMenu(); for title in ["显示 / 隐藏聊天", "气泡设置…", "主动提醒…", "打开配置目录", "退出 Buble Chat"] { menu.addItem(withTitle: title, action: nil, keyEquivalent: "") }
+        let menu = NSMenu(); for title in ["显示 / 隐藏聊天", "设置…", "打开配置目录", "退出 Buble Chat"] { menu.addItem(withTitle: title, action: nil, keyEquivalent: "") }
         let expected = CGRect(x: -584, y: 930, width: 26, height: 24)
         let pointer = CGPoint(x: expected.minX + 8, y: expected.minY + 17)
         let stale = expected.offsetBy(dx: 78, dy: -9)

@@ -11,7 +11,7 @@ struct NativeMenuTrackingTests {
         let display = try #require(NSScreen.screens.first)
         let icon = CGRect(x: display.visibleFrame.midX + 120, y: display.visibleFrame.maxY, width: 26, height: 22)
         let menu = NSMenu()
-        for title in ["显示 / 隐藏聊天", "气泡设置…", "主动提醒…", "打开配置目录", "退出 Buble Chat"] {
+        for title in ["显示 / 隐藏聊天", "设置…", "打开配置目录", "退出 Buble Chat"] {
             menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
         }
         let rtl = NSApp.userInterfaceLayoutDirection == .rightToLeft

@@ -32,7 +32,7 @@ struct ChatOverlay: View {
                 Spacer()
             }.frame(maxWidth: .infinity).overlay(DragStrip()).overlay(alignment: .trailing) {
                 HStack(spacing: 14) {
-                    Button(action: settings) { Image(systemName: "gearshape") }.help("气泡设置").accessibilityLabel("气泡设置")
+                    Button(action: settings) { Image(systemName: "gearshape") }.help("设置").accessibilityLabel("设置")
                     Button { chat.newSession() } label: { Image(systemName: "square.and.pencil") }.disabled(chat.phase != .ready).help("新对话（保留原会话文件）").accessibilityLabel("新对话")
                     Button(action: hide) { Image(systemName: "minus") }.help("隐藏到菜单栏").accessibilityLabel("隐藏到菜单栏")
                 }.buttonStyle(.plain)

@@ -12,8 +12,7 @@ struct MonitorSettings: View {
         return WeatherLocation(latitude: lat, longitude: lon)
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            Label("主动提醒", systemImage: "bell.badge").font(.title2.bold())
+        SettingsCard("主动提醒", symbol: "bell.badge") {
             GroupBox("CPU") {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle("CPU 占用过高时预警", isOn: $monitor.options.cpuEnabled)
@@ -23,8 +22,8 @@ struct MonitorSettings: View {
             GroupBox("天气") {
                 VStack(alignment: .leading, spacing: 9) {
                     Toggle("气温骤变提醒", isOn: $monitor.options.weatherEnabled)
-                    HStack {
-                        TextField("纬度", text: $draft.lat); TextField("经度", text: $draft.lon)
+                    HStack(alignment: .bottom) {
+                        VStack(alignment: .leading) { Text("纬度 −90…90").font(.caption); TextField("纬度", text: $draft.lat) }; VStack(alignment: .leading) { Text("经度 −180…180").font(.caption); TextField("经度", text: $draft.lon) }
                         Button("应用坐标") { if let location { var v = monitor.options; v.latitude = location.latitude; v.longitude = location.longitude; monitor.options = v } }.disabled(location == nil || location == monitor.options.location)
                     }
                     LabeledContent("3 小时内温差") {
@@ -36,7 +35,7 @@ struct MonitorSettings: View {
             }
             Toggle("另外请求 pi 生成建议", isOn: $monitor.options.piAdviceEnabled)
             Text(monitor.configError ?? "先显示本地提醒；只把触发数值交给模型，不发送聊天或坐标。App 退出后不监控。").font(.caption).foregroundStyle(.secondary)
-        }.padding(22).frame(width: 460).onAppear {
+        }.onAppear {
             draft.lat = monitor.options.latitude.map { String($0) } ?? ""
             draft.lon = monitor.options.longitude.map { String($0) } ?? ""
         }
