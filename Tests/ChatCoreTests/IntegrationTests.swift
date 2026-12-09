@@ -69,9 +69,17 @@ struct IntegrationTests {
         try await wait("独立 pi 建议") { adviserFinished }
         #expect(advice == "气泡就绪")
         adviserFinished = false; advice = nil
-        #expect(advisor.request(prompt: CompanionSpeech.contextPrompt(.browser, humor: 2)) { text in advice = text; adviserFinished = true })
-        try await wait("独立 pi 陪伴") { adviserFinished }
+        var trace: [String] = []
+        #expect(advisor.request(prompt: CompanionSpeech.contextPrompt(.browser, humor: 2), trace: { trace.append($0) }) { text in advice = text; adviserFinished = true })
+        try await wait("独立 pi 随口聊") { adviserFinished }
         #expect(advice == "气泡就绪")
+        #expect(trace == ["child_started", "prompt_queued", "rpc_accepted", "reply_received"])
+        adviserFinished = false; advice = nil; trace.removeAll()
+        #expect(advisor.request(prompt: "503-demo", trace: { trace.append($0) }) { text in advice = text; adviserFinished = true })
+        try await wait("独立 pi 服务不可用") { adviserFinished }
+        #expect(advice == nil)
+        #expect(trace.last == "provider_http_503")
+        #expect(!trace.joined().contains("model service is unavailable"))
         adviserFinished = false; advice = nil
         #expect(advisor.request(prompt: CompanionSpeech.selectionPrompt("用户确认的测试选区")) { text in advice = text; adviserFinished = true })
         try await wait("独立 pi 选区讨论") { adviserFinished }

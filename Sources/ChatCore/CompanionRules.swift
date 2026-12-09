@@ -51,11 +51,17 @@ public enum CompanionContext: String, CaseIterable {
 public struct CompanionGate {
     private var last: TimeInterval?
     public init() {}
-    public func proposal(now: TimeInterval, options: CompanionOptions, roll: Double, jitter: Double) -> TimeInterval? {
+    public enum Decision: Equatable { case disabled, cooldown, sampledOut, scheduled(TimeInterval) }
+    public func decision(now: TimeInterval, options: CompanionOptions, roll: Double, jitter: Double) -> Decision {
         let o = options.normalized
-        guard o.enabled, o.randomness > 0, roll < o.randomness,
-              last.map({ now - $0 >= o.quietMinutes * 60 }) ?? true else { return nil }
-        return 12 + 48 * min(1, max(0, jitter))
+        guard o.enabled else { return .disabled }
+        guard last.map({ now - $0 >= o.quietMinutes * 60 }) ?? true else { return .cooldown }
+        guard o.randomness > 0, roll < o.randomness else { return .sampledOut }
+        return .scheduled(12 + 48 * min(1, max(0, jitter)))
+    }
+    public func proposal(now: TimeInterval, options: CompanionOptions, roll: Double, jitter: Double) -> TimeInterval? {
+        if case let .scheduled(delay) = decision(now: now, options: options, roll: roll, jitter: jitter) { return delay }
+        return nil
     }
     public mutating func record(at now: TimeInterval) { last = now }
 }
@@ -66,14 +72,20 @@ public enum CompanionEvent: String {
 }
 
 public enum CompanionSpeech {
+    public enum Reply: Equatable { case skip, empty, line(String) }
     public static func casualLine(_ raw: String) -> String? {
+        if case let .line(text) = classify(raw) { return text }
+        return nil
+    }
+    public static func classify(_ raw: String) -> Reply {
         var line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let prefixes = ["陪伴：", "陪伴:", "陪伴模式：", "随口聊：", "随口聊:", "Pi：", "Pi:"]
         while let prefix = prefixes.first(where: { line.lowercased().hasPrefix($0.lowercased()) }) {
             line = String(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        guard !line.isEmpty, line.uppercased() != "SKIP" else { return nil }
-        return String(line.prefix(60))
+        if line.isEmpty { return .empty }
+        if line.uppercased() == "SKIP" { return .skip }
+        return .line(String(line.prefix(60)))
     }
     public static func local(_ context: CompanionContext, humor: Double, variant: Int) -> String {
         let voices: [[String]]

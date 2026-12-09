@@ -3,6 +3,7 @@ import Foundation
 /// Main-queue owned. Each alert has a separate, ephemeral RPC process; no tool or extension execution.
 public final class MonitorAdvisor {
     private let root: URL, environment: [String: String], timeout: TimeInterval
+    public var isBusy: Bool { token != nil }
     private var child: PiChild?, token: UUID?
     public init(root: URL, environment: [String: String] = ProcessInfo.processInfo.environment, timeout: TimeInterval = 20) {
         self.root = root; self.environment = environment; self.timeout = timeout
@@ -12,33 +13,63 @@ public final class MonitorAdvisor {
     @discardableResult public func request(_ alert: MonitorAlert, completion: @escaping (String?) -> Void) -> Bool {
         request(prompt: alert.prompt, completion: completion)
     }
-    @discardableResult public func request(prompt: String, completion: @escaping (String?) -> Void) -> Bool {
-        guard token == nil else { return false }
+    @discardableResult public func request(prompt: String, trace: @escaping (String) -> Void = { _ in }, completion: @escaping (String?) -> Void) -> Bool {
+        guard token == nil else { trace("busy"); return false }
         let id = UUID(); token = id
-        var final: String?
-        func finish(_ result: String?) {
-            guard self.token == id else { return }; self.cancel(); completion(result)
+        var final: String?, finalStatus = "missing_final"
+        func finish(_ status: String, _ result: String? = nil) {
+            guard self.token == id else { return }
+            trace(status); self.cancel(); completion(result)
         }
+        var failureStatus = "configuration_failed"
         do {
             let config = try Configuration.prepare(at: root)
             var env = environment; env["PI_OFFLINE"] = "1" // avoid catalog refresh; selected model still connects normally
+            failureStatus = "launch_failed"
             let peer = try PiChild(config.launch(root: root, environment: env, isolatedAdvice: true))
             try peer.start(record: { [weak self] event in
                 guard self?.token == id else { return }
                 switch event {
                 case let .response(reply, ok, _, data) where reply == id.uuidString:
-                    if !ok || data["disposition"] as? String == "handled" { finish(nil) }
-                case let .final(text, reason, _):
-                    let cleaned = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-                    final = reason == "stop" && !cleaned.isEmpty ? String(cleaned.prefix(180)) : nil
-                case let .settled(aborted): finish(aborted ? nil : final)
+                    if !ok { finish("rpc_rejected") }
+                    else if data["disposition"] as? String == "handled" { finish("rpc_handled_without_reply") }
+                    else { trace("rpc_accepted") }
+                case .retry: trace("provider_retry")
+                case let .final(text, reason, error):
+                    if reason == "stop" {
+                        let cleaned = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                        final = cleaned.isEmpty ? nil : String(cleaned.prefix(180))
+                        finalStatus = final == nil ? "empty_reply" : "reply_received"
+                    } else {
+                        final = nil
+                        finalStatus = Self.modelStatus(reason: reason, error: error)
+                    }
+                case let .settled(aborted):
+                    if aborted && finalStatus == "missing_final" { finish("aborted") }
+                    else if aborted && final != nil { finish("aborted") }
+                    else { finish(finalStatus, final) }
                 default: break
                 }
-            }, failure: { _ in finish(nil) }, exit: { _ in finish(nil) })
+            }, failure: { _ in finish("protocol_error") }, exit: { _ in finish("child_exited") })
             child = peer
-            try peer.send(["id": id.uuidString, "type": "prompt", "message": prompt]) { _ in finish(nil) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { finish(nil) }
-        } catch { finish(nil) }
+            trace("child_started")
+            failureStatus = "prompt_write_failed"
+            try peer.send(["id": id.uuidString, "type": "prompt", "message": prompt]) { _ in finish("prompt_write_failed") }
+            trace("prompt_queued")
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { finish("timeout") }
+        } catch { finish(failureStatus) }
         return true
+    }
+    static func modelStatus(reason: String?, error: String?) -> String {
+        let detail = (error ?? "").lowercased()
+        for code in [401, 403, 429, 503] {
+            if detail.range(of: "\\b\(code)\\b", options: .regularExpression) != nil { return "provider_http_\(code)" }
+        }
+        if detail.contains("api key") || detail.contains("unauthorized") { return "provider_auth" }
+        if detail.contains("timed out") || detail.contains("timeout") { return "provider_timeout" }
+        if detail.contains("network") || detail.contains("connection") || detail.contains("fetch failed") { return "provider_network" }
+        if reason == "aborted" { return "aborted" }
+        if reason == "length" { return "output_limit" }
+        return "model_failed"
     }
 }

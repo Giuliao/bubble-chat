@@ -29,17 +29,18 @@ public struct ActivityMessage: Identifiable, Codable, Equatable {
         }
     }
 
-    public func record(_ raw: String, source: ActivityMessage.Source, at date: Date = Date()) {
+    public enum RecordResult: String { case ignored, memoryOnly = "memory_only", saved }
+    @discardableResult public func record(_ raw: String, source: ActivityMessage.Source, at date: Date = Date()) -> RecordResult {
         let text = String(raw.prefix(2_000)).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty else { return .ignored }
         messages.append(ActivityMessage(id: UUID(), date: date, source: source, text: text))
         if messages.count > Self.capacity { messages.removeFirst(messages.count - Self.capacity) }
-        guard canWrite else { return }
+        guard canWrite else { return .memoryOnly }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                      attributes: [.posixPermissions: 0o700])
             try JSONEncoder().encode(messages).write(to: file, options: .atomic)
-            problem = nil
-        } catch { problem = "主动消息未能写入磁盘，当前仍可查看。" }
+            problem = nil; return .saved
+        } catch { problem = "主动消息未能写入磁盘，当前仍可查看。"; return .memoryOnly }
     }
 }

@@ -8,17 +8,20 @@ import ChatCore
         didSet {
             guard options != oldValue else { return }
             save()
-            if options.enabled != oldValue.enabled { refresh() } else { cancelAutomatic() }
+            if options.enabled != oldValue.enabled { refresh() } else { cancelAutomatic("settings_changed"); logOptions() }
         }
     }
     @Published private(set) var problem: String?
-    private let file: URL, advisor: MonitorAdvisor, chat: ChatSession, show: (String) -> Void, showPreview: (String) -> Void
+    private let file: URL, advisor: MonitorAdvisor, chat: ChatSession, show: (String, String) -> Void, showPreview: (String, String) -> Void
+    private let log: DiagnosticLog
+    private lazy var diagnosticAdvisor = MonitorAdvisor(root: chat.root)
     private let workspace = NSWorkspace.shared
+    private var attempt: String?
     private var listeners = Set<AnyCancellable>(), pending: Task<Void, Never>?
     private lazy var focusEvents = FocusedWindowEvents { [weak self] pid in
         guard let self, self.sessionAvailable, ForegroundTitleReader.authorized,
               let app = self.workspace.frontmostApplication, app.processIdentifier == pid else { return }
-        self.cancelAutomatic()
+        self.cancelAutomatic("window_changed")
         self.consider(app, event: .windowFocused)
     }
     private var gate = CompanionGate(), generation = UUID(), running = false
@@ -27,30 +30,42 @@ import ChatCore
     private var lastLine: String?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-    init(chat: ChatSession, show: @escaping (String) -> Void, preview: @escaping (String) -> Void) {
-        self.chat = chat; self.show = show; self.showPreview = preview
+    init(chat: ChatSession, log: DiagnosticLog, show: @escaping (String, String) -> Void, preview: @escaping (String, String) -> Void) {
+        self.chat = chat; self.log = log; self.show = show; self.showPreview = preview
         file = chat.root.appendingPathComponent("companion.json")
         advisor = MonitorAdvisor(root: chat.root)
         options = ((try? JSONDecoder().decode(CompanionOptions.self, from: Data(contentsOf: file))) ?? CompanionOptions()).normalized
     }
     func start() { running = true; refresh() }
-    func stop() { running = false; refresh() }
-    private func cancelAutomatic() { pending?.cancel(); pending = nil; generation = UUID(); advisor.cancel() }
+    func stop() { running = false; refresh(); diagnosticAdvisor.cancel() }
+    private func logOptions() {
+        log.note("companion settings enabled=\(options.enabled) pi=\(options.usePi) probability_percent=\(Int((options.randomness * 100).rounded())) quiet_minutes=\(Int(options.quietMinutes)) title_opt_in=\(options.shareWindowTitle)")
+    }
+    private func cancelAutomatic(_ reason: String) {
+        if let attempt { log.note("companion id=\(attempt) canceled reason=\(reason) stage=\(advisor.isBusy ? "pi" : "wait_or_context")") }
+        attempt = nil
+        pending?.cancel(); pending = nil; generation = UUID(); advisor.cancel()
+    }
+    private var chatAvailable: Bool { chat.phase == .ready || chat.phase == .offline }
     private func refresh() {
-        cancelAutomatic(); listeners.removeAll(); focusEvents.stop()
+        cancelAutomatic(running ? "settings_changed" : "app_stopping"); listeners.removeAll(); focusEvents.stop()
+        logOptions()
         guard running && options.enabled else { return }
+        log.note("companion app_activation_listener_started")
         followForeground()
         let center = workspace.notificationCenter
         center.publisher(for: NSWorkspace.didActivateApplicationNotification).receive(on: DispatchQueue.main).sink { [weak self] n in
             guard let self else { return }
-            self.cancelAutomatic()
+            self.cancelAutomatic("app_changed")
             let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             self.followForeground(app)
             if let app { self.consider(app, event: .applicationActivated) }
+            else { self.log.note("companion event=app_activation ignored=no_app") }
         }.store(in: &listeners)
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             center.publisher(for: name).receive(on: DispatchQueue.main).sink { [weak self] _ in
-                guard let self else { return }; self.suspensions.insert(name); self.cancelAutomatic(); self.focusEvents.stop()
+                guard let self else { return }; self.suspensions.insert(name); self.cancelAutomatic("session_suspended"); self.focusEvents.stop()
+                self.log.note("companion session_suspended")
             }.store(in: &listeners)
         }
         for (name, inverse) in [(NSWorkspace.didWakeNotification, NSWorkspace.willSleepNotification),
@@ -59,7 +74,7 @@ import ChatCore
             center.publisher(for: name).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.suspensions.remove(inverse); self?.followForeground() }.store(in: &listeners)
         }
         chat.$phase.dropFirst().sink { [weak self] phase in
-            if phase != .ready && phase != .offline { self?.cancelAutomatic() }
+            if phase != .ready && phase != .offline { self?.cancelAutomatic("chat_busy") }
         }.store(in: &listeners)
     }
     private func followForeground(_ suggested: NSRunningApplication? = nil) {
@@ -68,31 +83,67 @@ import ChatCore
               let id = app.bundleIdentifier, CompanionContext(bundleID: id) != nil else {
             focusEvents.stop(); return
         }
-        focusEvents.follow(app.processIdentifier)
+        let status = focusEvents.follow(app.processIdentifier)
+        if status != "already_subscribed" { log.note("companion ax=\(status)") }
     }
     private func consider(_ app: NSRunningApplication, event: CompanionEvent) {
-        guard sessionAvailable, chat.phase == .ready || chat.phase == .offline,
-              let id = app.bundleIdentifier, let category = CompanionContext(bundleID: id),
-              let delay = gate.proposal(now: now, options: options, roll: .random(in: 0..<1), jitter: .random(in: 0...1)) else { return }
-        let token = generation, pid = app.processIdentifier
+        let signal = event == .applicationActivated ? "app_activation" : "window_focus"
+        guard sessionAvailable else { log.note("companion event=\(signal) ignored=session_suspended"); return }
+        guard let id = app.bundleIdentifier, let category = CompanionContext(bundleID: id) else {
+            log.note("companion event=\(signal) ignored=unsupported_app"); return
+        }
+        let source = "companion event=\(signal) category=\(category.rawValue)"
+        guard chatAvailable else { log.note("\(source) ignored=chat_busy"); return }
+        let delay: TimeInterval
+        switch gate.decision(now: now, options: options, roll: .random(in: 0..<1), jitter: .random(in: 0...1)) {
+        case .disabled: log.note("\(source) ignored=disabled"); return
+        case .cooldown: log.note("\(source) ignored=cooldown"); return
+        case .sampledOut: log.note("\(source) ignored=random_draw"); return
+        case let .scheduled(wait): delay = wait
+        }
+        let token = generation, pid = app.processIdentifier, trace = UUID().uuidString
+        attempt = trace
+        log.note("\(source) id=\(trace) scheduled delay_seconds=\(Int(delay.rounded()))")
         pending = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) } catch { return }
-            guard let self, !Task.isCancelled, self.canSpeak(token: token, pid: pid) else { return }
+            guard let self, self.checkCurrent(token: token, pid: pid, trace: trace) else { return }
             let tone = self.options.humor
-            guard self.options.usePi else { self.emit(self.local(category), automatic: true); return }
+            guard self.options.usePi else {
+                self.log.note("companion id=\(trace) local_reply")
+                self.finishAttempt(); self.emit(self.local(category), trace: trace); return
+            }
             var title: String?
             if self.options.sendsTitle(for: id) {
                 title = await ForegroundTitleReader.title(pid: pid)
-                guard !Task.isCancelled, self.canSpeak(token: token, pid: pid) else { return }
+                guard self.checkCurrent(token: token, pid: pid, trace: trace) else { return }
             }
-            // Charge the cooldown even when pi fails, skips, or we discard an obsolete response.
             self.gate.record(at: self.now)
-            self.advisor.request(prompt: CompanionSpeech.contextPrompt(category, humor: tone, title: title, event: event)) { [weak self] text in
-                guard let self, self.canSpeak(token: token, pid: pid),
-                      let line = text.flatMap(CompanionSpeech.casualLine), line != self.lastLine else { return }
-                self.emit(line, automatic: true)
+            self.log.note("companion id=\(trace) requesting_pi title_read=\(title != nil)")
+            let accepted = self.advisor.request(prompt: CompanionSpeech.contextPrompt(category, humor: tone, title: title, event: event), trace: { [log = self.log] status in
+                log.note("pi source=companion id=\(trace) \(status)")
+            }) { [weak self] text in
+                guard let self, self.checkCurrent(token: token, pid: pid, trace: trace) else { return }
+                self.finishAttempt()
+                guard let text else { return }
+                switch CompanionSpeech.classify(text) {
+                case .skip: self.log.note("companion id=\(trace) model_skip")
+                case .empty: self.log.note("companion id=\(trace) empty_after_filter")
+                case let .line(line):
+                    guard line != self.lastLine else { self.log.note("companion id=\(trace) duplicate_reply"); return }
+                    self.emit(line, trace: trace)
+                }
             }
+            if !accepted { self.finishAttempt() }
         }
+    }
+    private func finishAttempt() { attempt = nil; pending = nil }
+    private func checkCurrent(token: UUID, pid: pid_t, trace: String) -> Bool {
+        guard generation == token else { return false } // already logged by cancelAutomatic
+        guard canSpeak(token: token, pid: pid) else {
+            log.note("companion id=\(trace) discarded=context_changed")
+            finishAttempt(); return false
+        }
+        return true
     }
     private func canSpeak(token: UUID, pid: pid_t) -> Bool {
         running && options.enabled && sessionAvailable && generation == token && workspace.frontmostApplication?.processIdentifier == pid
@@ -103,11 +154,27 @@ import ChatCore
         let line = CompanionSpeech.local(context, humor: options.humor, variant: n)
         return line == lastLine ? CompanionSpeech.local(context, humor: options.humor, variant: 1 - n) : line
     }
-    private func emit(_ line: String, automatic: Bool = false) {
-        if automatic { gate.record(at: now); lastLine = line }
-        show(line)
+    private func emit(_ line: String, trace: String) {
+        gate.record(at: now); lastLine = line
+        log.note("companion id=\(trace) delivering")
+        show(line, trace)
     }
-    func preview() { showPreview(local(.coding)) }
+    func preview() {
+        let trace = UUID().uuidString
+        log.note("self_test id=\(trace) local_bubble")
+        showPreview(local(.coding), trace)
+    }
+    func testPi() {
+        guard !diagnosticAdvisor.isBusy else { log.note("self_test pi_already_running"); return }
+        let trace = UUID().uuidString
+        log.note("self_test id=\(trace) requesting_pi")
+        diagnosticAdvisor.request(prompt: "这是一次连接自检。请只回复：连接正常。", trace: { [log] status in
+            log.note("pi source=self_test id=\(trace) \(status)")
+        }) { [weak self] text in
+            guard let self, text != nil else { return }
+            self.showPreview("pi 已返回回复。", trace)
+        }
+    }
     private func save() {
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

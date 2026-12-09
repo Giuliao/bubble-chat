@@ -7,14 +7,16 @@ import ChatCore
     @Published private(set) var cpuStatus = "未启用"
     @Published private(set) var weatherStatus = "未启用"
     @Published private(set) var configError: String?
-    private let file: URL, advisor: MonitorAdvisor, show: (String) -> Void
+    private let file: URL, advisor: MonitorAdvisor, show: (String, String) -> Void
+    private let log: DiagnosticLog
+    private var cpuState: String?
     private var cpuTimer: Timer?, weatherTask: Task<Void, Never>?, notifications = Set<AnyCancellable>()
     private var weatherGeneration = UUID()
     private var lastCPU: (CPUReading, TimeInterval)?, cpu = CPURule(), weather = WeatherRule()
     private var active = false
     private var suspended = false
-    init(root: URL, show: @escaping (String) -> Void) {
-        file = root.appendingPathComponent("monitors.json"); advisor = MonitorAdvisor(root: root); self.show = show
+    init(root: URL, log: DiagnosticLog, show: @escaping (String, String) -> Void) {
+        file = root.appendingPathComponent("monitors.json"); advisor = MonitorAdvisor(root: root); self.show = show; self.log = log
         options = (try? JSONDecoder().decode(MonitorOptions.self, from: Data(contentsOf: file))) ?? MonitorOptions()
         let center = NSWorkspace.shared.notificationCenter
         center.publisher(for: NSWorkspace.willSleepNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
@@ -43,52 +45,77 @@ import ChatCore
         if !options.piAdviceEnabled || old.cpuEnabled != options.cpuEnabled || old.weatherEnabled != options.weatherEnabled || old.location != options.location { advisor.cancel() }
     }
     private func emit(_ alert: MonitorAlert) {
-        show(alert.title + " " + alert.localAdvice)
+        let id = UUID().uuidString
+        let kind: String
+        switch alert { case .cpu: kind = "cpu"; case .weather: kind = "weather" }
+        log.note("monitor kind=\(kind) id=\(id) threshold_triggered pi_advice=\(options.piAdviceEnabled)")
+        show(alert.title + " " + alert.localAdvice, id)
         guard options.piAdviceEnabled else { return }
-        advisor.request(alert) { [weak self] text in
-            if let text { self?.show("Pi 建议：" + text) }
+        let adviceID = UUID().uuidString
+        log.note("monitor id=\(id) advice_id=\(adviceID) requesting_pi")
+        advisor.request(prompt: alert.prompt, trace: { [log] status in
+            log.note("pi source=monitor id=\(adviceID) \(status)")
+        }) { [weak self] text in
+            if let text { self?.show("Pi 建议：" + text, adviceID) }
         }
     }
     private func startCPU() {
         cpuTimer?.invalidate(); cpuTimer = nil; lastCPU = nil; cpu = CPURule()
-        guard options.cpuEnabled else { cpuStatus = "未启用"; return }
-        cpuStatus = "正在采样…"; sampleCPU()
+        cpuState = nil
+        guard options.cpuEnabled else { cpuStatus = "未启用"; traceCPU("disabled"); return }
+        cpuStatus = "正在采样…"; traceCPU("sampling"); sampleCPU()
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.sampleCPU() } }
         timer.tolerance = 0.1; cpuTimer = timer; RunLoop.main.add(timer, forMode: .common)
+    }
+    private func traceCPU(_ state: String) {
+        guard state != cpuState else { return }
+        cpuState = state; log.note("cpu \(state)")
     }
     private func sampleCPU() {
         guard !suspended else { return }
         guard let reading = HostCPU.read() else {
-            lastCPU = nil; _ = cpu.observe(percent: nil, interval: 0); cpuStatus = "无法读取 CPU"; return
+            lastCPU = nil; _ = cpu.observe(percent: nil, interval: 0); cpuStatus = "无法读取 CPU"; traceCPU("read_failed"); return
         }
         let now = ProcessInfo.processInfo.systemUptime
         defer { lastCPU = (reading, now) }
         guard let (previous, t) = lastCPU else { return }
         let value = reading.usage(since: previous)
         cpuStatus = value.map { "当前 \(Int($0.rounded()))%" } ?? "正在采样…"
-        if let alert = cpu.observe(percent: value, interval: now-t) { emit(alert) }
+        let interval = now - t
+        if let alert = cpu.observe(percent: value, interval: interval) {
+            traceCPU("alerted"); emit(alert)
+        } else if interval > 2.5 || value == nil {
+            traceCPU("sample_gap")
+        } else if let value {
+            traceCPU(value > CPURule.threshold ? "above_threshold" : "at_or_below_threshold")
+        }
     }
     private func stopWeather() { weatherGeneration = UUID(); weatherTask?.cancel(); weatherTask = nil }
     private func restartWeather() {
         stopWeather()
-        guard options.weatherEnabled else { weatherStatus = "未启用"; return }
-        guard let location = options.location else { weatherStatus = "请先填写坐标"; return }
-        guard !suspended else { return }
+        guard options.weatherEnabled else { weatherStatus = "未启用"; log.note("weather disabled"); return }
+        guard let location = options.location else { weatherStatus = "请先填写坐标"; log.note("weather missing_or_invalid_location"); return }
+        guard !suspended else { log.note("weather suspended"); return }
         weatherStatus = "正在获取预报…"
         let generation = weatherGeneration
         weatherTask = Task { [weak self] in
             var failures = 0
             while !Task.isCancelled {
+                self?.log.note("weather fetch_started")
                 do {
                     let forecast = try await WeatherForecast.load(location)
                     guard !Task.isCancelled, let self, self.weatherGeneration == generation else { return }
                     failures = 0; let now = Date()
                     self.weatherStatus = "已更新 · \(forecast.current.celsius.formatted(.number.precision(.fractionLength(1))))°C"
                     let threshold = min(20, max(2, self.options.temperatureChange))
+                    self.log.note("weather fetch_succeeded")
                     if let alert = self.weather.evaluate(current: forecast.current, hourly: forecast.hourly, threshold: threshold, now: now) { self.emit(alert) }
+                    else { self.log.note("weather no_new_alert") }
                 } catch {
                     guard !Task.isCancelled, let self, self.weatherGeneration == generation else { return }
                     failures = min(3, failures + 1); self.weatherStatus = "天气请求失败，将自动重试"
+                    let reason = error is URLError ? "network" : (error is DecodingError ? "decode" : "response")
+                    self.log.note("weather fetch_failed reason=\(reason) retry_seconds=\(min(3600, 900 * (1 << failures)))")
                 }
                 let interval = failures == 0 ? 900 : min(3600, 900 * (1 << failures))
                 do { try await Task.sleep(nanoseconds: UInt64(interval) * 1_000_000_000) } catch { return }

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import ChatCore
 import BubbleDesktop
@@ -16,18 +17,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let statusMenu = NSMenu()
     private var trackingStatusMenu = false
     private var quitting = false
+    lazy var log = DiagnosticLog(root: session.root)
     lazy var prefs = BubblePreferences(root: session.root)
-    lazy var bubbles = BubblePresenter(prefs: prefs, session: session)
+    lazy var bubbles = BubblePresenter(prefs: prefs, session: session, log: log)
     lazy var activity = ActivityHistory(root: session.root)
-    lazy var monitors = MonitorCoordinator(root: session.root, show: { [weak self] in self?.deliver($0, from: .monitor) })
-    lazy var companion = Companion(chat: session, show: { [weak self] in self?.deliver($0, from: .conversation) },
-                                  preview: { [weak self] in self?.bubbles.showMonitorAlert($0) })
-    private func deliver(_ text: String, from source: ActivityMessage.Source) {
-        activity.record(text, source: source)
-        bubbles.showMonitorAlert(text)
+    lazy var monitors = MonitorCoordinator(root: session.root, log: log, show: { [weak self] in self?.deliver($0, from: .monitor, trace: $1) })
+    lazy var companion = Companion(chat: session, log: log, show: { [weak self] in self?.deliver($0, from: .conversation, trace: $1) },
+                                  preview: { [weak self] in self?.bubbles.showMonitorAlert($0, trace: $1) })
+    private func deliver(_ text: String, from source: ActivityMessage.Source, trace: String) {
+        let result = activity.record(text, source: source)
+        log.note("delivery id=\(trace) source=\(source.rawValue) history=\(result.rawValue)")
+        bubbles.showMonitorAlert(text, trace: trace)
     }
     lazy var selectionReview = SelectionReview(root: session.root)
     private var preferencesWindow: NSWindow?
+    private var diagnosticsWindow: NSWindow?
+    private var sessionProbe: AnyCancellable?
 
     // This pasteboard belongs to the explicit OS Service invocation, not the general clipboard.
     @objc(reviewSelection:userData:error:)
@@ -44,7 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func settings() {
         if preferencesWindow == nil {
             let view = AllSettings(prefs: prefs, monitor: monitors, companion: companion, connection: ConnectionDraft(root: session.root),
-                                   preview: { [weak self] in self?.bubbles.preview() }, openFolder: { [weak self] in self?.openConfig() })
+                                   preview: { [weak self] in self?.bubbles.preview() }, openFolder: { [weak self] in self?.openConfig() },
+                                   openDiagnostics: { [weak self] in self?.openDiagnostics() })
             let host = NSHostingController(rootView: view)
             host.sizingOptions = []
             let window = NSWindow(contentViewController: host)
@@ -57,6 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true); preferencesWindow?.makeKeyAndOrderFront(nil)
     }
     func applicationDidFinishLaunching(_ note: Notification) {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
+        log.note("app started version=\(version) accessibility=\(ForegroundTitleReader.authorized)")
+        sessionProbe = session.$phase.removeDuplicates().sink { [log] phase in log.note("chat phase=\(phase)") }
         NSApp.setActivationPolicy(.regular)
         if let icon = NSImage(systemSymbolName: "bubble.left.and.bubble.right.fill", accessibilityDescription: "Buble Chat")?.withSymbolConfiguration(.init(pointSize: 94, weight: .medium)) {
             let tile = NSImage(size: NSSize(width: 128, height: 128), flipped: false) { rect in
@@ -80,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: "Buble Chat")
         statusItem.button?.toolTip = "Buble Chat"
         let actions = statusMenu
-        for (title, selector) in [("显示 / 隐藏聊天", #selector(toggle)), ("设置…", #selector(settings)), ("打开配置目录", #selector(openConfig)), ("退出 Buble Chat", #selector(quit))] {
+        for (title, selector) in [("显示 / 隐藏聊天", #selector(toggle)), ("设置…", #selector(settings)), ("诊断日志…", #selector(openDiagnostics)), ("打开配置目录", #selector(openConfig)), ("退出 Buble Chat", #selector(quit))] {
             let item = actions.addItem(withTitle: title, action: selector, keyEquivalent: ""); item.target = self
         }
         _ = StatusMenuPlacement.prepare(statusMenu)
@@ -101,8 +110,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.quitting, !ForegroundTitleReader.authorized else { return }
-            ForegroundTitleReader.requestAuthorization()
+            guard let self, !self.quitting else { return }
+            if !ForegroundTitleReader.authorized {
+                self.log.note("app accessibility_request_invoked")
+                ForegroundTitleReader.requestAuthorization()
+            }
         }
     }
     @objc private func openStatusMenu(_ button: NSStatusBarButton) {
@@ -133,11 +145,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSAnimationContext.runAnimationGroup { context in context.duration = 0.15; panel.animator().alphaValue = 1 }
     }
     @objc func toggle() { if panel.isVisible { panel.orderOut(nil) } else { show() } }
+    @objc func openDiagnostics() {
+        if diagnosticsWindow == nil {
+            let view = DiagnosticsView(log: log, testBubble: { [weak self] in self?.companion.preview() },
+                                       testPi: { [weak self] in self?.companion.testPi() })
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.styleMask = [.titled, .closable, .resizable]
+            window.title = "Buble Chat 诊断日志"; window.isReleasedWhenClosed = false
+            window.contentMinSize = NSSize(width: 630, height: 300)
+            window.setContentSize(NSSize(width: 780, height: 430)); window.center()
+            window.level = .floating; diagnosticsWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true); diagnosticsWindow?.makeKeyAndOrderFront(nil)
+    }
     @objc func openConfig() { NSWorkspace.shared.open(session.root) }
     @objc func quit() { NSApp.terminate(nil) }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { show(); return true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !quitting else { return .terminateLater }; quitting = true
+        log.note("app stopping")
         companion.stop(); monitors.stop(); selectionReview.close()
         session.close { DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) } }
         return .terminateLater

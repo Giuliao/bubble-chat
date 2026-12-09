@@ -37,12 +37,14 @@ private final class CaptionPanel: NSPanel {
 @MainActor
 final class BubblePresenter {
     private let prefs: BubblePreferences
+    private let log: DiagnosticLog
+    private var traced: [UUID: String] = [:]
     private let panel = CaptionPanel()
     private var feed = BubbleFeed(), tokens: Set<AnyCancellable> = []
     private var timer: Timer?, latest: (id: UUID, text: String, final: Bool)?
     private var clock: TimeInterval { ProcessInfo.processInfo.systemUptime }
-    init(prefs: BubblePreferences, session: ChatSession) {
-        self.prefs = prefs
+    init(prefs: BubblePreferences, session: ChatSession, log: DiagnosticLog) {
+        self.prefs = prefs; self.log = log
         session.liveOutput.sink { [weak self] packet in
             guard let self else { return }
             if self.latest?.id != packet.id { self.flush() }
@@ -59,8 +61,15 @@ final class BubblePresenter {
         prefs.$value.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.draw() } }.store(in: &tokens)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification).sink { [weak self] _ in self?.draw() }.store(in: &tokens)
     }
-    func showMonitorAlert(_ text: String) {
-        feed.update(UUID(), text: text, final: true, now: clock, instant: true); wake()
+    private var noScreenReported = Set<UUID>()
+    func showMonitorAlert(_ text: String, trace: String? = nil) {
+        let id = UUID()
+        feed.update(id, text: text, final: true, now: clock, instant: true)
+        if let trace {
+            if feed.contains(id) { traced[id] = trace; log.note("bubble id=\(trace) queued") }
+            else { log.note("bubble id=\(trace) ignored_empty") }
+        }
+        wake()
     }
     func preview() {
         feed.update(UUID(), text: "这是第一段。文字会在同一个气泡里逐字出现。\n\n这是第二段。上一段打完，下一段才开始。", final: true, now: clock); wake()
@@ -78,10 +87,32 @@ final class BubblePresenter {
         flush(); let opt = prefs.value.normalized
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         feed.advance(now: clock, seconds: opt.seconds, rate: opt.charactersPerSecond, animate: !reduceMotion, paragraphDelay: opt.paragraphDelay, fadeDuration: opt.effectiveFadeDuration(reduceMotion: reduceMotion))
+        if !traced.isEmpty {
+            let expired = traced.keys.filter { !feed.contains($0) }
+            for id in expired {
+                if let trace = traced.removeValue(forKey: id) { log.note("bubble id=\(trace) expired_without_visible_panel") }
+                noScreenReported.remove(id)
+            }
+        }
         guard feed.hasWork else { timer?.invalidate(); timer = nil; panel.orderOut(nil); return }
-        guard let area = NSScreen.screens.first?.visibleFrame, !feed.visible.isEmpty else { panel.orderOut(nil); return }
+        guard let area = NSScreen.screens.first?.visibleFrame else {
+            for (id, trace) in traced where noScreenReported.insert(id).inserted {
+                log.note("bubble id=\(trace) no_screen")
+            }
+            panel.orderOut(nil); return
+        }
+        guard !feed.visible.isEmpty else { panel.orderOut(nil); return }
         let frame = panel.stack.update(items: feed.visible, screen: area, options: opt)
         if panel.frame != frame { panel.setFrame(frame, display: false, animate: false) }
         if !panel.isVisible { panel.orderFrontRegardless() }
+        if panel.isVisible && !traced.isEmpty {
+            for item in feed.visible {
+                let id = item.key.message
+                if let trace = traced.removeValue(forKey: id) {
+                    noScreenReported.remove(id)
+                    log.note("bubble id=\(trace) panel_visible")
+                }
+            }
+        }
     }
 }

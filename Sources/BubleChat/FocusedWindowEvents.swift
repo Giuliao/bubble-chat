@@ -8,10 +8,10 @@ import ApplicationServices
     private let changed: (pid_t) -> Void
     init(changed: @escaping (pid_t) -> Void) { self.changed = changed }
 
-    func follow(_ next: pid_t?) {
-        if pid == next && (next == nil || ForegroundTitleReader.authorized) { return }
+    func follow(_ next: pid_t?) -> String {
+        if let next, pid == next && ForegroundTitleReader.authorized { return "already_subscribed" }
         stop()
-        guard let next, ForegroundTitleReader.authorized else { return }
+        guard let next, ForegroundTitleReader.authorized else { return "accessibility_not_granted" }
         let app = AXUIElementCreateApplication(next)
         AXUIElementSetMessagingTimeout(app, 0.25)
         var observer: AXObserver?
@@ -22,11 +22,14 @@ import ApplicationServices
                 if let active = owner.observer, CFEqual(active, source), let pid = owner.pid { owner.changed(pid) }
             }
         }
-        guard AXObserverCreate(next, callback, &observer) == .success, let observer,
-              AXObserverAddNotification(observer, app, kAXFocusedWindowChangedNotification as CFString,
-                  Unmanaged.passUnretained(self).toOpaque()) == .success else { return }
+        let created = AXObserverCreate(next, callback, &observer)
+        guard created == .success, let observer else { return "observer_failed code=\(created.rawValue)" }
+        let added = AXObserverAddNotification(observer, app, kAXFocusedWindowChangedNotification as CFString,
+                  Unmanaged.passUnretained(self).toOpaque())
+        guard added == .success else { return "subscribe_failed code=\(added.rawValue)" }
         self.observer = observer; pid = next
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        return "subscribed"
     }
 
     func stop() {

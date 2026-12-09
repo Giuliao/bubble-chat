@@ -105,6 +105,9 @@ public struct BubbleFeed {
     private var waiting: [Item] = [], knownCounts: [UUID: Int] = [:], finalized: [UUID] = []
     public init() {}
     public var hasWork: Bool { !visible.isEmpty || !waiting.isEmpty }
+    public func contains(_ message: UUID) -> Bool {
+        visible.contains { $0.key.message == message } || waiting.contains { $0.key.message == message }
+    }
     public mutating func update(_ message: UUID, text: String, final: Bool, now: TimeInterval, instant: Bool = false) {
         guard !finalized.contains(message) else { return }
         let pieces = Self.parts(text, final: final), oldCount = knownCounts[message] ?? 0

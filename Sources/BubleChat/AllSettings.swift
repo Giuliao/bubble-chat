@@ -71,7 +71,7 @@ struct AllSettings: View {
     let monitor: MonitorCoordinator
     let companion: Companion
     @ObservedObject var connection: ConnectionDraft
-    let preview, openFolder: () -> Void
+    let preview, openFolder, openDiagnostics: () -> Void
     var body: some View {
         HStack(spacing: 0) {
             List(selection: Binding(get: { navigation.page }, set: { if let page = $0 { navigation.page = page } })) {
@@ -97,7 +97,8 @@ struct AllSettings: View {
                 }.id(navigation.page)
                 Divider()
                 HStack {
-                    Button("打开配置目录", action: openFolder); Spacer()
+                    Button("打开配置目录", action: openFolder)
+                    Button("诊断日志", action: openDiagnostics); Spacer()
                     if (navigation.page ?? .appearance).isBubble { Button("预览冒泡", action: preview).buttonStyle(.borderedProminent) }
                 }.padding(12)
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
