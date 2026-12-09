@@ -104,8 +104,8 @@ struct CompanionSettings: View {
             }
             Text("符合条件的切换按概率抽样，随机等 12–60 秒。等待期间切换或开始聊天则取消；不会定时截屏，也不会一直说话。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Toggle("使用 pi 改写（发送应用类别）", isOn: $companion.options.usePi)
-            Text("默认本地生成。开启 pi 后只发送应用类别和幽默度，不发送应用名、聊天历史或正在输入的文字。想聊某一句，可以主动复制到聊天框再发送。")
+            Toggle("使用 pi 生成（发送应用类别）", isOn: $companion.options.usePi)
+            Text("开启陪伴后默认由 pi 生成，失败时回退到本地短句。只发送应用类别和幽默度，不发送应用名、聊天历史或正在输入的文字。关闭这个选项可仅用本地短句。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 if let problem = companion.problem { Text(problem).foregroundStyle(.orange) }

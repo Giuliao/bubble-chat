@@ -2,11 +2,19 @@ import Foundation
 
 public struct CompanionOptions: Codable, Equatable {
     public var enabled = false
-    public var usePi = false
+    public var usePi = true
     public var humor = 2.0
     public var randomness = 0.35
     public var quietMinutes = 5.0
     public init() {}
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
+        usePi = try values.decodeIfPresent(Bool.self, forKey: .usePi) ?? usePi
+        humor = try values.decodeIfPresent(Double.self, forKey: .humor) ?? humor
+        randomness = try values.decodeIfPresent(Double.self, forKey: .randomness) ?? randomness
+        quietMinutes = try values.decodeIfPresent(Double.self, forKey: .quietMinutes) ?? quietMinutes
+    }
     public var normalized: Self {
         var copy = self
         copy.humor = min(4, max(0, humor)); copy.randomness = min(1, max(0, randomness)); copy.quietMinutes = min(30, max(2, quietMinutes))
