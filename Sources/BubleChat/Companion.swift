@@ -50,7 +50,12 @@ import ChatCore
             guard let self, !Task.isCancelled, self.canSpeak(token: token, pid: pid) else { return }
             let tone = self.options.humor
             if self.options.usePi {
-                let accepted = self.advisor.request(prompt: CompanionSpeech.contextPrompt(category, humor: tone)) { [weak self] line in
+                var title: String?
+                if self.options.sendsTitle(for: id) {
+                    title = await ForegroundTitleReader.title(pid: pid)
+                    guard !Task.isCancelled, self.canSpeak(token: token, pid: pid) else { return }
+                }
+                let accepted = self.advisor.request(prompt: CompanionSpeech.contextPrompt(category, humor: tone, title: title)) { [weak self] line in
                     guard let self, self.canSpeak(token: token, pid: pid) else { return }
                     self.emit(line.map { String($0.prefix(60)) } ?? self.local(category), automatic: true)
                 }
@@ -87,7 +92,7 @@ struct CompanionSettings: View {
     var body: some View {
         SettingsCard("陪伴模式", symbol: "sparkles") {
             Toggle("偶尔根据应用切换聊一句", isOn: $companion.options.enabled)
-            Text("只感知受支持应用的切换（浏览器、编辑器、文件管理和笔记）。不读页面、窗口标题、按键或输入框。切走后就取消还没说出口的话。")
+            Text("只感知受支持应用的切换（浏览器、编辑器、文件管理和笔记）。不读取网页正文、按键或输入框。切走后就取消还没说出口的话。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             LabeledContent("幽默度") {
@@ -105,7 +110,21 @@ struct CompanionSettings: View {
             Text("符合条件的切换按概率抽样，随机等 12–60 秒。等待期间切换或开始聊天则取消；不会定时截屏，也不会一直说话。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Toggle("使用 pi 生成（发送应用类别）", isOn: $companion.options.usePi)
-            Text("开启陪伴后默认由 pi 生成，失败时回退到本地短句。只发送应用类别和幽默度，不发送应用名、聊天历史或正在输入的文字。关闭这个选项可仅用本地短句。")
+            Text("默认只发应用类别和幽默度；pi 不可用时回退到本地短句。")
+                .font(.caption).foregroundStyle(.secondary)
+            Divider()
+            Toggle("把选定应用的窗口标题用作 pi 上下文", isOn: $companion.options.shareWindowTitle)
+                .disabled(!companion.options.enabled || !companion.options.usePi)
+            if companion.options.shareWindowTitle {
+                Picker("允许读取标题的应用", selection: $companion.options.titleAppID) {
+                    Text("请选择一个应用").tag(nil as String?)
+                    ForEach(CompanionOptions.titleTargets, id: \.id) { app in Text(app.name).tag(Optional(app.id)) }
+                }
+                Button("检查或请求辅助功能权限") { ForegroundTitleReader.requestAuthorization() }
+                Text("仅在抽中评论后读取一次标题，可能包含文件名。明显敏感的标题会跳过，但无法识别所有私密标题。浏览器标题不读取；未授权时仅用应用类别。")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Text("想讨论一段文字？选中文字后，在原应用的「服务」菜单中选「用 Buble Chat 讨论选中文字」，确认后才发送。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 if let problem = companion.problem { Text(problem).foregroundStyle(.orange) }

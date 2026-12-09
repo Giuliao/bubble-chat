@@ -20,7 +20,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var bubbles = BubblePresenter(prefs: prefs, session: session)
     lazy var monitors = MonitorCoordinator(root: session.root, show: { [weak self] in self?.bubbles.showMonitorAlert($0) })
     lazy var companion = Companion(chat: session, show: { [weak self] in self?.bubbles.showMonitorAlert($0) })
+    lazy var selectionReview = SelectionReview(root: session.root)
     private var preferencesWindow: NSWindow?
+
+    // This pasteboard belongs to the explicit OS Service invocation, not the general clipboard.
+    @objc(reviewSelection:userData:error:)
+    func reviewSelection(_ incoming: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>?) {
+        guard !quitting, let raw = incoming.string(forType: .string),
+              let excerpt = CompanionSpeech.selectionExcerpt(raw) else {
+            error?.pointee = "没有收到可分享的纯文本。"; return
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.quitting else { return }
+            self.selectionReview.open(excerpt)
+        }
+    }
     @objc func settings() {
         if preferencesWindow == nil {
             let view = AllSettings(prefs: prefs, monitor: monitors, companion: companion, connection: ConnectionDraft(root: session.root),
@@ -77,6 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.title = "Buble Chat"; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = NSHostingView(rootView: ChatOverlay(chat: session, settings: { [weak self] in self?.settings() }, hide: { [weak self] in self?.panel.orderOut(nil) }))
         show(); session.connect(); monitors.start(); companion.start()
+        NSApp.servicesProvider = self
+        NSUpdateDynamicServices()
     }
     @objc private func openStatusMenu(_ button: NSStatusBarButton) {
         guard !trackingStatusMenu, let window = button.window else { return }
@@ -111,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { show(); return true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !quitting else { return .terminateLater }; quitting = true
-        companion.stop(); monitors.stop()
+        companion.stop(); monitors.stop(); selectionReview.close()
         session.close { DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) } }
         return .terminateLater
     }

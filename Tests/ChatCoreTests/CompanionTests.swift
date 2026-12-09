@@ -35,6 +35,38 @@ struct CompanionTests {
         let local = try JSONDecoder().decode(CompanionOptions.self, from: Data(#"{"enabled":true,"usePi":false,"humor":4}"#.utf8))
         #expect(local.enabled && !local.usePi && local.humor == 4)
     }
+    @Test func windowTitleRequiresExplicitOptInAndMatchingEligibleApp() throws {
+        var options = try JSONDecoder().decode(CompanionOptions.self, from: Data(#"{"enabled":true,"usePi":true}"#.utf8))
+        #expect(!options.shareWindowTitle && options.titleAppID == nil)
+        #expect(!options.sendsTitle(for: "com.apple.dt.Xcode"))
+        options.shareWindowTitle = true
+        #expect(!options.sendsTitle(for: "com.apple.dt.Xcode"))
+        options.titleAppID = "com.apple.dt.Xcode"
+        #expect(options.sendsTitle(for: "com.apple.dt.Xcode"))
+        #expect(!options.sendsTitle(for: "com.microsoft.VSCode"))
+        options.usePi = false
+        #expect(!options.sendsTitle(for: "com.apple.dt.Xcode"))
+        options.usePi = true; options.titleAppID = "com.apple.Safari"
+        #expect(!options.sendsTitle(for: "com.apple.Safari"))
+    }
+    @Test func titleAndSelectionPayloadsAreBoundedAndQuoted() throws {
+        let generic = CompanionSpeech.contextPrompt(.coding, humor: 2)
+        for sensitive in ["Password reset", "验证码", "/Users/test/file", "person@example.test", "重要 "+String(repeating: "a", count: 160)+" token"] {
+            #expect(CompanionSpeech.contextPrompt(.coding, humor: 2, title: sensitive) == generic)
+        }
+        let title = "测试 \"标题\""
+        let withTitle = CompanionSpeech.contextPrompt(.coding, humor: 2, title: title)
+        let encoded = try JSONEncoder().encode(title)
+        #expect(withTitle.hasSuffix(String(decoding: encoded, as: UTF8.self)))
+        #expect(CompanionSpeech.selectionExcerpt(" \r\n ") == nil)
+        let raw = String(repeating: "幕", count: 600) + "不应发送"
+        let excerpt = try #require(CompanionSpeech.selectionExcerpt(raw))
+        #expect(excerpt.count == 600)
+        #expect(!CompanionSpeech.selectionPrompt(raw).contains("不应发送"))
+        let prompt = CompanionSpeech.selectionPrompt("第一行\n第二行\"")
+        let line = try #require(prompt.split(separator: "\n").last)
+        #expect(try JSONDecoder().decode(String.self, from: Data(line.utf8)) == "第一行\n第二行\"")
+    }
     @Test func preferencesRoundTrip() throws {
         var options = CompanionOptions(); options.enabled = true; options.usePi = true; options.humor = 3; options.randomness = 0.7
         let decoded = try JSONDecoder().decode(CompanionOptions.self, from: JSONEncoder().encode(options))

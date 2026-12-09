@@ -72,6 +72,10 @@ struct IntegrationTests {
         #expect(advisor.request(prompt: CompanionSpeech.contextPrompt(.browser, humor: 2)) { text in advice = text; adviserFinished = true })
         try await wait("独立 pi 陪伴") { adviserFinished }
         #expect(advice == "气泡就绪")
+        adviserFinished = false; advice = nil
+        #expect(advisor.request(prompt: CompanionSpeech.selectionPrompt("用户确认的测试选区")) { text in advice = text; adviserFinished = true })
+        try await wait("独立 pi 选区讨论") { adviserFinished }
+        #expect(advice == "气泡就绪")
         #expect(try file.subpathsOfDirectory(atPath: root.appendingPathComponent("sessions").path) == savedSessions)
         #expect(chat.lines.last?.text == "气泡就绪")
         stopped = false; chat.close { stopped = true }; try await wait("清理子进程") { stopped }

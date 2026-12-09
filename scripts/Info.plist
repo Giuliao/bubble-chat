@@ -5,8 +5,15 @@
 <key>CFBundleName</key><string>Buble Chat</string>
 <key>CFBundleIdentifier</key><string>local.buble-chat.desktop</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.7.1</string>
-<key>CFBundleVersion</key><string>15</string>
+<key>CFBundleShortVersionString</key><string>0.8.0</string>
+<key>CFBundleVersion</key><string>16</string>
+<key>NSServices</key><array><dict>
+    <key>NSMenuItem</key><dict><key>default</key><string>用 Buble Chat 讨论选中文字</string></dict>
+    <key>NSMessage</key><string>reviewSelection</string>
+    <key>NSPortName</key><string>Buble Chat</string>
+    <key>NSSendTypes</key><array><string>public.utf8-plain-text</string><string>NSStringPboardType</string></array>
+    <key>NSRequiredContext</key><dict/>
+</dict></array>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><false/>
 <key>NSHighResolutionCapable</key><true/>

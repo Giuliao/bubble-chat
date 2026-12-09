@@ -1,0 +1,59 @@
+import AppKit
+import SwiftUI
+import ChatCore
+
+@MainActor final class SelectionReview: NSObject, ObservableObject, NSWindowDelegate {
+    @Published private(set) var excerpt = ""
+    @Published private(set) var result: String?
+    @Published private(set) var sending = false
+    private let advisor: MonitorAdvisor
+    private var window: NSWindow?
+    private var request = UUID()
+    init(root: URL) { advisor = MonitorAdvisor(root: root) }
+
+    func open(_ text: String) {
+        clear(); excerpt = text
+        if window == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 410),
+                             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+            w.title = "与 Buble Chat 讨论选中文字"; w.isReleasedWhenClosed = false; w.delegate = self
+            w.contentView = NSHostingView(rootView: SelectionReviewView(review: self)); w.contentMinSize = NSSize(width: 400, height: 320)
+            w.center(); window = w
+        }
+        NSApp.activate(ignoringOtherApps: true); window?.makeKeyAndOrderFront(nil)
+    }
+    func send() {
+        guard !sending, !excerpt.isEmpty else { return }
+        let token = UUID(); request = token; sending = true; result = nil
+        let accepted = advisor.request(prompt: CompanionSpeech.selectionPrompt(excerpt)) { [weak self] text in
+            guard let self, self.request == token else { return }
+            self.sending = false; self.result = text ?? "pi 未能返回回复。请检查连接设置后重试。"
+        }
+        if !accepted { sending = false; result = "pi 正在处理上一条请求，请稍后重试。" }
+    }
+    func close() { window?.close() }
+    func windowWillClose(_ notification: Notification) { clear() }
+    private func clear() { request = UUID(); advisor.cancel(); sending = false; result = nil; excerpt = "" }
+}
+
+private struct SelectionReviewView: View {
+    @ObservedObject var review: SelectionReview
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("确认分享", systemImage: "text.quote").font(.title2.bold())
+            Text("只发送下方预览（最多 600 字符）给已配置的 pi 模型。不附带应用名、窗口标题或聊天记录。").foregroundStyle(.secondary)
+            ScrollView { Text(verbatim: review.excerpt).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(10) }
+                .frame(minHeight: 80).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityLabel("待发送选中文字")
+            if let result = review.result {
+                ScrollView { Text(verbatim: result).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(minHeight: 48, maxHeight: 100).accessibilityLabel("pi 回复")
+            }
+            HStack {
+                if review.sending { ProgressView().controlSize(.small); Text("正在请求 pi…").foregroundStyle(.secondary) }
+                Spacer(); Button("关闭") { review.close() }.keyboardShortcut(.cancelAction)
+                Button("发送给 pi") { review.send() }.buttonStyle(.borderedProminent).disabled(review.sending || review.excerpt.isEmpty)
+            }
+        }.padding(20).frame(minWidth: 400, minHeight: 320)
+    }
+}
