@@ -1,0 +1,36 @@
+import Foundation
+import Testing
+import ChatCore
+
+struct ActivityHistoryTests {
+    @MainActor @Test func historySurvivesReloadAndDoesNotEnterChat() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let h = ActivityHistory(root: root)
+        #expect(h.problem == nil && h.messages.isEmpty)
+        h.record(" \n  ", source: .conversation)
+        h.record(" 随口说句测试话。 ", source: .conversation, at: Date(timeIntervalSince1970: 10))
+        h.record("CPU 测试提示", source: .monitor, at: Date(timeIntervalSince1970: 20))
+        let reloaded = ActivityHistory(root: root)
+        #expect(reloaded.messages == h.messages)
+        #expect(reloaded.messages.map(\.text) == ["随口说句测试话。", "CPU 测试提示"])
+        #expect(reloaded.messages.map(\.source) == [.conversation, .monitor])
+        #expect(ChatSession(root: root).lines.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("sessions").path))
+    }
+
+    @MainActor @Test func corruptHistoryRemainsIntact() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("activity-history.json")
+        let damaged = Data("not json".utf8); try damaged.write(to: file)
+        let h = ActivityHistory(root: root)
+        h.record("内存记录", source: .conversation)
+        #expect(h.messages.map(\.text) == ["内存记录"] && h.problem != nil)
+        #expect(try Data(contentsOf: file) == damaged)
+        for index in 0..<ActivityHistory.capacity { h.record("测试 \(index)", source: .monitor) }
+        #expect(h.messages.count == ActivityHistory.capacity)
+        #expect(h.messages.first?.text == "测试 0")
+    }
+}

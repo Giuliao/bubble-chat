@@ -1,0 +1,45 @@
+import Foundation
+import Combine
+
+public struct ActivityMessage: Identifiable, Codable, Equatable {
+    public enum Source: String, Codable { case conversation, monitor }
+    public let id: UUID
+    public let date: Date
+    public let source: Source
+    public let text: String
+}
+
+/// Local-only record of proactively delivered messages. Never used as pi conversation context.
+@MainActor public final class ActivityHistory: ObservableObject {
+    public static let capacity = 200
+    @Published public private(set) var messages: [ActivityMessage] = []
+    @Published public private(set) var problem: String?
+    private let file: URL
+    private var canWrite = true
+
+    public init(root: URL) {
+        file = root.appendingPathComponent("activity-history.json")
+        do {
+            let data = try Data(contentsOf: file)
+            messages = Array(try JSONDecoder().decode([ActivityMessage].self, from: data).suffix(Self.capacity))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            // A new installation has no history until the first delivered message.
+        } catch {
+            canWrite = false; problem = "无法读取本地记录；原文件已保留，本次仅在内存记录。"
+        }
+    }
+
+    public func record(_ raw: String, source: ActivityMessage.Source, at date: Date = Date()) {
+        let text = String(raw.prefix(2_000)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        messages.append(ActivityMessage(id: UUID(), date: date, source: source, text: text))
+        if messages.count > Self.capacity { messages.removeFirst(messages.count - Self.capacity) }
+        guard canWrite else { return }
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                     attributes: [.posixPermissions: 0o700])
+            try JSONEncoder().encode(messages).write(to: file, options: .atomic)
+            problem = nil
+        } catch { problem = "主动消息未能写入磁盘，当前仍可查看。" }
+    }
+}

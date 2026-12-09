@@ -11,10 +11,14 @@ private struct DragStrip: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {}
 }
 
-final class Composer: ObservableObject { @Published var text = "" }
+final class Composer: ObservableObject {
+    @Published var text = ""
+    @Published var showingActivity = false
+}
 
 struct ChatOverlay: View {
     @ObservedObject var chat: ChatSession
+    @ObservedObject var activity: ActivityHistory
     let settings: () -> Void
     let hide: () -> Void
     @StateObject private var composer = Composer()
@@ -38,6 +42,22 @@ struct ChatOverlay: View {
                 }.buttonStyle(.plain)
             }.padding(.horizontal, 16).frame(height: 44)
             Divider().overlay(Color.white.opacity(0.10))
+            Picker("消息类型", selection: $composer.showingActivity) {
+                Text("聊天").tag(false)
+                Text("主动消息\(activity.messages.isEmpty ? "" : " · \(activity.messages.count)")").tag(true)
+            }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 12).padding(.vertical, 6)
+            if composer.showingActivity {
+                activityPage
+            } else {
+                conversationPage
+            }
+        }
+        .foregroundStyle(.white).preferredColorScheme(.dark)
+        .background(Color(red: 0.065, green: 0.082, blue: 0.09).opacity(0.93), in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.16), lineWidth: 1))
+    }
+
+    @ViewBuilder private var conversationPage: some View {
             if chat.lines.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("随时聊两句。").font(.system(size: 23, weight: .medium, design: .rounded))
@@ -74,11 +94,38 @@ struct ChatOverlay: View {
                 }
             }.buttonStyle(.plain).padding(.horizontal, 12).frame(height: 42)
             .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 12)).padding(10)
-        }
-        .foregroundStyle(.white).preferredColorScheme(.dark)
-        .background(Color(red: 0.065, green: 0.082, blue: 0.09).opacity(0.93), in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.16), lineWidth: 1))
-        .onAppear { editing = true }
+            .onAppear { editing = true }
+    }
+
+    private var activityPage: some View {
+        VStack(spacing: 0) {
+            if activity.messages.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("还没有主动消息").font(.headline)
+                    Text("应用主动发出的消息会留在这里。")
+                        .font(.callout).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).padding(.horizontal, 20)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(activity.messages.reversed()) { message in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(message.source == .monitor ? "提醒" : "PI").foregroundStyle(mint)
+                                    Spacer()
+                                    Text(message.date, format: .dateTime.month().day().hour().minute()).foregroundStyle(.secondary)
+                                }.font(.caption2)
+                                Text(verbatim: message.text).font(.system(size: 14)).textSelection(.enabled)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(10).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                    }.padding(12)
+                }.accessibilityLabel("主动消息记录")
+            }
+            if let problem = activity.problem {
+                Text(problem).font(.caption).foregroundColor(.orange).padding(8)
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     private var canSend: Bool { chat.phase == .ready && !composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private func send() { guard canSend else { return }; chat.send(composer.text); composer.text = ""; editing = true }

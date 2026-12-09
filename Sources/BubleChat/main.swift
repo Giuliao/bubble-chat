@@ -18,8 +18,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var quitting = false
     lazy var prefs = BubblePreferences(root: session.root)
     lazy var bubbles = BubblePresenter(prefs: prefs, session: session)
-    lazy var monitors = MonitorCoordinator(root: session.root, show: { [weak self] in self?.bubbles.showMonitorAlert($0) })
-    lazy var companion = Companion(chat: session, show: { [weak self] in self?.bubbles.showMonitorAlert($0) })
+    lazy var activity = ActivityHistory(root: session.root)
+    lazy var monitors = MonitorCoordinator(root: session.root, show: { [weak self] in self?.deliver($0, from: .monitor) })
+    lazy var companion = Companion(chat: session, show: { [weak self] in self?.deliver($0, from: .conversation) },
+                                  preview: { [weak self] in self?.bubbles.showMonitorAlert($0) })
+    private func deliver(_ text: String, from source: ActivityMessage.Source) {
+        activity.record(text, source: source)
+        bubbles.showMonitorAlert(text)
+    }
     lazy var selectionReview = SelectionReview(root: session.root)
     private var preferencesWindow: NSWindow?
 
@@ -89,10 +95,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.isFloatingPanel = true; panel.level = .floating; panel.hidesOnDeactivate = false
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.isReleasedWhenClosed = false
         panel.title = "Buble Chat"; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.contentView = NSHostingView(rootView: ChatOverlay(chat: session, settings: { [weak self] in self?.settings() }, hide: { [weak self] in self?.panel.orderOut(nil) }))
-        show(); session.connect(); monitors.start(); companion.start()
+        panel.contentView = NSHostingView(rootView: ChatOverlay(chat: session, activity: activity, settings: { [weak self] in self?.settings() }, hide: { [weak self] in self?.panel.orderOut(nil) }))
+        // Do not activate or order the chat panel on screen during launch.
+        session.connect(); monitors.start(); companion.start()
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.quitting, !ForegroundTitleReader.authorized else { return }
+            ForegroundTitleReader.requestAuthorization()
+        }
     }
     @objc private func openStatusMenu(_ button: NSStatusBarButton) {
         guard !trackingStatusMenu, let window = button.window else { return }

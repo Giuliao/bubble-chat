@@ -12,7 +12,7 @@ import ChatCore
         }
     }
     @Published private(set) var problem: String?
-    private let file: URL, advisor: MonitorAdvisor, chat: ChatSession, show: (String) -> Void
+    private let file: URL, advisor: MonitorAdvisor, chat: ChatSession, show: (String) -> Void, showPreview: (String) -> Void
     private let workspace = NSWorkspace.shared
     private var listeners = Set<AnyCancellable>(), pending: Task<Void, Never>?
     private lazy var focusEvents = FocusedWindowEvents { [weak self] pid in
@@ -27,8 +27,9 @@ import ChatCore
     private var lastLine: String?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-    init(chat: ChatSession, show: @escaping (String) -> Void) {
-        self.chat = chat; self.show = show; file = chat.root.appendingPathComponent("companion.json")
+    init(chat: ChatSession, show: @escaping (String) -> Void, preview: @escaping (String) -> Void) {
+        self.chat = chat; self.show = show; self.showPreview = preview
+        file = chat.root.appendingPathComponent("companion.json")
         advisor = MonitorAdvisor(root: chat.root)
         options = ((try? JSONDecoder().decode(CompanionOptions.self, from: Data(contentsOf: file))) ?? CompanionOptions()).normalized
     }
@@ -106,7 +107,7 @@ import ChatCore
         if automatic { gate.record(at: now); lastLine = line }
         show(line)
     }
-    func preview() { emit(local(.coding)) }
+    func preview() { showPreview(local(.coding)) }
     private func save() {
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
