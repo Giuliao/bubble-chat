@@ -15,7 +15,12 @@ class Model(BaseHTTPRequestHandler):
         if '503-demo' in str(request['messages'][-1]):
             data = json.dumps({'error': {'message': 'model service is unavailable (503)', 'type': 'service_unavailable'}}).encode()
             self.send_response(503); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data); return
-        slow = 'cancel-demo' in str(request['messages'][-1])
+        prompt = str(request['messages'][-1])
+        slow = 'cancel-demo' in prompt
+        if '可用的具体线索' in prompt:
+            chunks = ('从别的窗口转到浏览器，', '是要查东西，还是单纯换个脑子？') if 'quality-reject-demo' in prompt else ('刚才那一段很像括号：', '合上以后，原句还能接着读。')
+        else:
+            chunks = ('气泡', '就绪')
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
         self.end_headers()
@@ -24,9 +29,9 @@ class Model(BaseHTTPRequestHandler):
                          choices=[dict(index=0, delta=delta, finish_reason=finish)])
             self.wfile.write(('data: ' + json.dumps(entry) + '\n\n').encode()); self.wfile.flush()
         try:
-            event({'role': 'assistant', 'content': '气泡'})
+            event({'role': 'assistant', 'content': chunks[0]})
             time.sleep(4 if slow else 0.25)
-            event({'content': '就绪'})
+            event({'content': chunks[1]})
             event({}, 'stop'); self.wfile.write(b'data: [DONE]\n\n'); self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass

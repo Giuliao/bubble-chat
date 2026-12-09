@@ -37,7 +37,7 @@ import ChatCore
     private var gate = CompanionGate(), generation = UUID(), running = false
     private var suspensions = Set<Notification.Name>()
     private var sessionAvailable: Bool { suspensions.isEmpty }
-    private var lastLine: String?
+    private var recentLines: [String] = []
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     init(chat: ChatSession, log: DiagnosticLog, show: @escaping (String, String) -> Void, preview: @escaping (String, String) -> Void) {
@@ -138,12 +138,8 @@ import ChatCore
         pending = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) } catch { return }
             guard let self, let foreground = self.currentForeground(token: token, trace: trace) else { return }
-            guard self.options.usePi else {
-                self.log.note("companion id=\(trace) local_reply")
-                self.finishAttempt(); self.emit(self.local(foreground.category), trace: trace); return
-            }
             var title: String?
-            if let id = foreground.app.bundleIdentifier, self.options.sendsTitle(for: id) {
+            if self.options.usePi, let id = foreground.app.bundleIdentifier, self.options.sendsTitle(for: id) {
                 let revision = self.contextRevision
                 title = await ForegroundTitleReader.title(pid: foreground.app.processIdentifier)
                 guard let current = self.currentForeground(token: token, trace: trace) else { return }
@@ -154,22 +150,39 @@ import ChatCore
                 self.log.note("companion id=\(trace) discarded=no_recent_context")
                 self.finishAttempt(); return
             }
+            guard let current = self.currentForeground(token: token, trace: trace) else { return }
+            let cue = self.activity.cue(at: self.now, foreground: current.app.processIdentifier)
+            let hasTitle = CompanionSpeech.hasUsableTitle(title)
+            guard cue != nil || hasTitle else {
+                self.log.note("companion id=\(trace) ignored=weak_context")
+                self.finishAttempt(); return
+            }
+            if !self.options.usePi {
+                self.finishAttempt()
+                if let cue, case let .line(line) = CompanionSpeech.review(CompanionSpeech.localObservation(cue.kind, humor: self.options.humor), recentLines: self.recentLines) {
+                    self.emit(line, trace: trace)
+                } else { self.log.note("companion id=\(trace) local_reply_filtered") }
+                return
+            }
             let patterns = self.options.learnHabits ? self.habits.patterns(relatedTo: recent, at: Date()) : []
-            let prompt = CompanionSpeech.activityPrompt(recent, habits: patterns, humor: self.options.humor, title: title)
+            let prompt = CompanionSpeech.activityPrompt(recent, habits: patterns, humor: self.options.humor, title: title, cue: cue)
+            let requestRevision = self.contextRevision, requestPID = current.app.processIdentifier
             self.gate.record(at: self.now)
-            self.log.note("companion id=\(trace) requesting_pi signals=\(recent.count) patterns=\(patterns.count) title_read=\(title != nil)")
+            self.log.note("companion id=\(trace) requesting_pi signals=\(recent.count) patterns=\(patterns.count) cue=\(cue?.kind.rawValue ?? "title_only") title_included=\(hasTitle)")
             let accepted = self.advisor.request(prompt: prompt, trace: { [log = self.log] status in
                 log.note("pi source=companion id=\(trace) \(status)")
             }) { [weak self] text in
-                guard let self, self.currentForeground(token: token, trace: trace) != nil else { return }
+                guard let self, let current = self.currentForeground(token: token, trace: trace) else { return }
                 self.finishAttempt()
                 guard let text else { return }
-                switch CompanionSpeech.classify(text) {
+                if hasTitle, self.contextRevision != requestRevision || current.app.processIdentifier != requestPID {
+                    self.log.note("companion id=\(trace) discarded=title_context_changed"); return
+                }
+                switch CompanionSpeech.review(text, recentLines: self.recentLines) {
                 case .skip: self.log.note("companion id=\(trace) model_skip")
                 case .empty: self.log.note("companion id=\(trace) empty_after_filter")
-                case let .line(line):
-                    guard line != self.lastLine else { self.log.note("companion id=\(trace) duplicate_reply"); return }
-                    self.emit(line, trace: trace)
+                case let .rejected(reason): self.log.note("companion id=\(trace) reply_filtered reason=\(reason.rawValue)")
+                case let .line(line): self.emit(line, trace: trace)
                 }
             }
             if !accepted { self.finishAttempt() }
@@ -185,20 +198,17 @@ import ChatCore
         }
         return (app, category)
     }
-    private func local(_ context: CompanionContext) -> String {
-        let n = Int.random(in: 0...1)
-        let line = CompanionSpeech.local(context, humor: options.humor, variant: n)
-        return line == lastLine ? CompanionSpeech.local(context, humor: options.humor, variant: 1 - n) : line
-    }
     private func emit(_ line: String, trace: String) {
-        gate.record(at: now); lastLine = line
+        gate.record(at: now)
+        recentLines.append(line)
+        if recentLines.count > 8 { recentLines.removeFirst() }
         log.note("companion id=\(trace) delivering")
         show(line, trace)
     }
     func preview() {
         let trace = UUID().uuidString
         log.note("self_test id=\(trace) local_bubble")
-        showPreview(local(.coding), trace)
+        showPreview(CompanionSpeech.localObservation(.quickReturn, humor: options.humor), trace)
     }
     func testPi() {
         guard !diagnosticAdvisor.isBusy else { log.note("self_test pi_already_running"); return }
@@ -289,7 +299,7 @@ struct CompanionSettings: View {
             Text("抽中后随机等 12–60 秒，继续把常规应用切换串进同一段上下文，不重新抽签。开始手动聊天、休眠或进入排除的应用时取消。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Toggle("由 pi 生成（默认）", isOn: $companion.options.usePi)
-            Text("默认只发送最近 5 分钟内最多 8 条事件的类别和顺序，应用用临时编号代替，不发送应用名。没合适的话题时 pi 可以不说话。")
+            Text("有可用线索才请 pi 开口，例如短暂离开后回来。默认最多发送近 5 分钟的 8 条类别与顺序，以及用前台停留推算的粗略线索；不发送应用名或精确时间。套话、说教和相似回复不展示。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Toggle("学习常用应用类别的切换组合", isOn: $companion.options.learnHabits)

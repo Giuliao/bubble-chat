@@ -3,6 +3,20 @@ import Testing
 import ChatCore
 
 struct CompanionActivityTests {
+    @Test func reviewsReportedRepliesAndAvoidsRepetitionWithoutVetoingAllHumor() {
+        for line in ["从别的窗口转到浏览器，是要查东西，还是单纯换个脑子？", "窗口切换得像接力赛，要不挑个顺手的先待五分钟？", "浏览器一开，又能去各个角落逛逛。"] {
+            #expect(CompanionSpeech.review(line, recentLines: []) == .rejected(.narration))
+        }
+        #expect(CompanionSpeech.review("你是不是卡住了，还是想换个脑子？", recentLines: []) == .rejected(.speculation))
+        #expect(CompanionSpeech.review("要不先专注五分钟，效率会更高。", recentLines: []) == .rejected(.coaching))
+        #expect(CompanionSpeech.review("忙归忙，有需要就叫我。", recentLines: []) == .rejected(.boilerplate))
+        let line = "刚才那一段很像括号：合上以后，原句还能接着读。"
+        #expect(CompanionSpeech.review(line, recentLines: []) == .line(line))
+        #expect(CompanionSpeech.review("刚才那段很像个括号，合上以后原句还能接着读。", recentLines: [line]) == .rejected(.repeated))
+        #expect(CompanionSpeech.review("SKIP。", recentLines: []) == .skip)
+        #expect(CompanionSpeech.review(String(repeating: "字", count: 50), recentLines: []) == .rejected(.format))
+    }
+
     @Test func regularAppsAreEligibleWithoutBroadeningTitleConsent() {
         #expect(CompanionActivity.category(bundleID: "test.unknown", regular: true, ownProcess: false) == .other)
         #expect(CompanionActivity.category(bundleID: nil, regular: true, ownProcess: false) == .other)
@@ -35,11 +49,50 @@ struct CompanionActivityTests {
         #expect(habits == CompanionHabits())
     }
 
+    @Test func foregroundTimingDistinguishesQuickReturnFromOrdinarySwitch() throws {
+        let date = Date(timeIntervalSince1970: 86_400)
+        var activity = CompanionActivity(), habits = CompanionHabits()
+        activity.observe(.coding, event: .applicationActivated, process: 101, uptime: 1, date: date, habits: &habits, learn: false)
+        #expect(activity.cue(at: 60, foreground: 101) == nil)
+        activity.observe(.browser, event: .applicationActivated, process: 102, uptime: 80, date: date, habits: &habits, learn: false)
+        #expect(activity.cue(at: 88, foreground: 102) == nil)
+        activity.observe(.coding, event: .applicationActivated, process: 101, uptime: 90, date: date, habits: &habits, learn: false)
+        let cue = try #require(activity.cue(at: 100, foreground: 101))
+        #expect(cue.kind == .quickReturn)
+        #expect(CompanionSpeech.activityPrompt(activity.snapshot(at: 100), habits: [], humor: 2, cue: cue).contains("前台至少一分钟"))
+        #expect(activity.cue(at: 100, foreground: 102) == nil)
+        #expect(activity.cue(at: 400, foreground: 101) == nil)
+        activity.breakSequence()
+        #expect(activity.cue(at: 100, foreground: 101) == nil)
+        #expect(activity.snapshot(at: 100).isEmpty)
+    }
+
+    @Test func sustainedSwitchAndRealAlternationIgnoreFocusChurn() {
+        let date = Date(timeIntervalSince1970: 86_400)
+        var activity = CompanionActivity(), habits = CompanionHabits()
+        activity.observe(.coding, event: .applicationActivated, process: 101, uptime: 1, date: date, habits: &habits, learn: false)
+        activity.observe(.browser, event: .applicationActivated, process: 102, uptime: 101, date: date, habits: &habits, learn: false)
+        #expect(activity.cue(at: 110, foreground: 102) == nil)
+        #expect(activity.cue(at: 116, foreground: 102)?.kind == .sustainedSwitch)
+        activity.breakSequence()
+        for (index, time) in [1.0, 2, 3, 4].enumerated() {
+            activity.observe(index.isMultiple(of: 2) ? .coding : .browser, event: .applicationActivated,
+                             process: Int32(101 + index % 2), uptime: time, date: date, habits: &habits, learn: false)
+        }
+        #expect(activity.cue(at: 10, foreground: 102) == nil)
+        activity.breakSequence()
+        for (index, time) in [1.0, 8, 16, 25].enumerated() {
+            activity.observe(index.isMultiple(of: 2) ? .coding : .other, event: .applicationActivated,
+                             process: Int32(101 + index % 2), uptime: time, date: date, habits: &habits, learn: false)
+        }
+        #expect(activity.cue(at: 30, foreground: 102)?.kind == .backAndForth)
+    }
+
     @Test func habitsNeedRepeatedEvidenceAcrossDaysAndExpire() throws {
         let d1 = Date(timeIntervalSince1970: 10 * 86_400), d2 = d1.addingTimeInterval(86_400)
         var activity = CompanionActivity(), habits = CompanionHabits()
         for (time, category, date) in [(1.0, CompanionContext.coding, d1), (5, .browser, d1), (10, .coding, d1), (15, .browser, d1)] {
-            activity.observe(category, event: .applicationActivated, process: 42, uptime: time, date: date, habits: &habits, learn: true)
+            activity.observe(category, event: .applicationActivated, process: category == .coding ? 42 : 43, uptime: time, date: date, habits: &habits, learn: true)
         }
         #expect(habits.patterns(relatedTo: activity.snapshot(at: 15), at: d1).isEmpty)
         activity = CompanionActivity()

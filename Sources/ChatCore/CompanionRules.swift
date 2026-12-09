@@ -98,6 +98,57 @@ public enum CompanionSpeech {
         if line.uppercased() == "SKIP" { return .skip }
         return .line(String(line.prefix(60)))
     }
+    public enum Rejection: String, Equatable {
+        case format, narration, speculation, coaching, boilerplate, repeated
+    }
+    public enum ReviewedReply: Equatable { case skip, empty, rejected(Rejection), line(String) }
+
+    /// A narrow veto for common failure modes, not a claim to score humor or verify factuality.
+    public static func review(_ raw: String, recentLines: [String]) -> ReviewedReply {
+        switch classify(raw) {
+        case .empty: return .empty
+        case .skip: return .skip
+        case let .line(line):
+            let text = fingerprint(line)
+            if text == "skip" { return .skip }
+            guard (6...45).contains(line.count), text.count >= 4,
+                  !line.contains("```"), !line.contains("{") && !line.contains("}"),
+                  !line.hasPrefix("-") && !line.hasPrefix("#"), !line.contains("\n") else { return .rejected(.format) }
+            if ["检测到", "我注意到", "我看到你", "你又打开", "你又切到", "窗口切换", "切来切去", "切换得", "切到了", "转到浏览器", "浏览器一开", "浏览器又开", "应用编号"].contains(where: text.contains)
+                || text.range(of: "^应用[0-9]|^从.{1,15}(切|转|跳)到", options: .regularExpression) != nil { return .rejected(.narration) }
+            if ["是要查", "还是单纯", "你是不是", "你一定", "你肯定", "换个脑子", "摸鱼", "分心", "找灵感吗"].contains(where: text.contains)
+                || text.range(of: "(还是.{1,15}[吗呢]$|是.{1,12}还是.{1,15}$)", options: .regularExpression) != nil { return .rejected(.speculation) }
+            if ["要不先", "要不挑", "先待五分钟", "先待5分钟", "专注一点", "别分心", "先专注", "你应该", "建议你", "效率更高", "先休息", "记得喝水", "你可以试试", "先做眼下", "不妨先"].contains(where: text.contains) { return .rejected(.coaching) }
+            if ["随口说一句", "有需要就叫我", "需要时可以随时", "加油", "慢一点也没关系", "一切都会好", "没来得及出片头正片已经接上了", "又能去各个角落逛逛"].contains(where: text.contains) { return .rejected(.boilerplate) }
+            if recentLines.suffix(8).contains(where: { resembles(text, fingerprint($0)) }) { return .rejected(.repeated) }
+            return .line(line)
+        }
+    }
+    private static func fingerprint(_ text: String) -> String {
+        String(text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
+    }
+    private static func resembles(_ lhs: String, _ rhs: String) -> Bool {
+        guard !lhs.isEmpty, !rhs.isEmpty else { return false }
+        if lhs == rhs { return true }
+        func pairs(_ text: String) -> Set<String> { Set(zip(text, text.dropFirst()).map { String([$0, $1]) }) }
+        let a = pairs(lhs), b = pairs(rhs)
+        guard min(a.count, b.count) >= 5 else { return false }
+        return 2 * Double(a.intersection(b).count) / Double(a.count + b.count) >= 0.72
+    }
+    public static func hasUsableTitle(_ title: String?) -> Bool { title.flatMap(safeTitle) != nil }
+
+    public static func localObservation(_ kind: CompanionActivity.Cue.Kind, humor: Double) -> String {
+        switch (kind, humor >= 2) {
+        case (.quickReturn, true): return "刚才那段番外，短到不用跳过片头。"
+        case (.quickReturn, false): return "刚才插进来一小段，现在接上了。"
+        case (.backAndForth, true): return "两边配合得挺默契，像一场双人对台词。"
+        case (.backAndForth, false): return "两头接得挺顺，像在一张桌上摆了两份材料。"
+        case (.sustainedSwitch, true): return "这一幕有个挺利落的转场。"
+        case (.sustainedSwitch, false): return "这一段有个挺清楚的分界。"
+        case (.sequence, true): return "三幕戏，各有自己的镜头。"
+        case (.sequence, false): return "这一段像三块拼图，刚好挨着放。"
+        }
+    }
     public static func local(_ context: CompanionContext, humor: Double, variant: Int) -> String {
         let voices: [[String]]
         switch context {
@@ -119,7 +170,7 @@ public enum CompanionSpeech {
         return prompt
     }
     public static func activityPrompt(_ recent: [CompanionActivity.Signal], habits: [CompanionHabits.Pattern],
-                                      humor: Double, title: String? = nil) -> String {
+                                      humor: Double, title: String? = nil, cue: CompanionActivity.Cue? = nil) -> String {
         var labels: [Int32: String] = [:]
         let chain = recent.suffix(CompanionActivity.recentLimit).map { signal in
             let name = labels[signal.process] ?? "应用\(labels.count + 1)"
@@ -129,11 +180,14 @@ public enum CompanionSpeech {
         let patterns = habits.prefix(2).map { "\($0.from.rawValue) → \($0.to.rawValue)" }.joined(separator: "；")
         let tone = Int(min(4, max(0, humor)))
         var prompt = """
-        像熟悉的聊天搭子那样自然地接一句中文，最多45字。幽默度 \(tone)/4；0=平实，4=俏皮但不嘲讽。
-        最近的背景按先后排列：\(chain)。应用编号只在这次请求内有效。
-        基于连续的动作找一个自然的切入点，重复往返或在几种场景间切换都可以作为线索。可以聊节奏或给一个轻巧的建议，不要逐项复述操作、念应用编号或说“检测到”。
-        这些只是前台与焦点信号，不知道具体任务、屏幕内容、输入或情绪，不能把猜测说成事实。只有弱信号或没有自然话题就只返回 SKIP；否则只输出正文，不加标签。
+        写一条值得出现在桌面上的中文短句，6–45 字。像熟人偶尔接一句，不像助理发通知。幽默度 \(tone)/4：0 清淡；2 可以有一点观察和反差；4 可以有妙喻，但不挖苦人。
+        最近的背景按先后排列：\(chain)。编号只在本次请求内有效，不能出现在输出里。
+        先挑一个有根据的细节，再想一句有新意的观察或俏皮话。把玩笑放在事情上，不点评用户本人。不需要每次提问或给建议。
+        内部做两项检查：这句话换一组背景也成立吗？它只是念了一遍应用切换吗？任一为是就放弃。禁止猜目的或情绪、二选一盘问、催人专注、讲效率、汇报操作、套用鸡汤。不能假装知道屏幕内容或实际工作。
+        风格参考（不要照抄）：短暂离开原处又回来，妙处是“支线没来得及出片头，正片已经接上了。”普通的一次切换、只有应用名称、没有合适的一句：SKIP。
+        只输出短句正文或 SKIP，不输出理由、推理、引号、标签或备选句。
         """
+        if let cue { prompt += "\n可用的具体线索：\(cue.detail)。停留只表示应用在前台，不代表一直在操作。" }
         if !patterns.isEmpty {
             prompt += "\n这几种切换组合也曾在过去几天重复出现：\(patterns)。只用于选话题，不要给用户贴标签、断言习惯或提及记录。"
         }

@@ -73,12 +73,19 @@ struct IntegrationTests {
         var context = CompanionActivity(), habits = CompanionHabits()
         let date = Date()
         context.observe(.coding, event: .applicationActivated, process: 101, uptime: 1, date: date, habits: &habits, learn: false)
-        context.observe(.browser, event: .applicationActivated, process: 102, uptime: 10, date: date, habits: &habits, learn: false)
-        let prompt = CompanionSpeech.activityPrompt(context.snapshot(at: 12), habits: [], humor: 2)
+        context.observe(.browser, event: .applicationActivated, process: 102, uptime: 90, date: date, habits: &habits, learn: false)
+        context.observe(.coding, event: .applicationActivated, process: 101, uptime: 100, date: date, habits: &habits, learn: false)
+        let cue = try #require(context.cue(at: 112, foreground: 101))
+        let prompt = CompanionSpeech.activityPrompt(context.snapshot(at: 112), habits: [], humor: 2, cue: cue)
         #expect(advisor.request(prompt: prompt, trace: { trace.append($0) }) { text in advice = text; adviserFinished = true })
         try await wait("独立 pi 随口聊") { adviserFinished }
-        #expect(advice == "气泡就绪")
+        #expect(CompanionSpeech.review(advice ?? "", recentLines: []) == .line("刚才那一段很像括号：合上以后，原句还能接着读。"))
         #expect(trace == ["child_started", "prompt_queued", "rpc_accepted", "reply_received"])
+        adviserFinished = false; advice = nil; trace.removeAll()
+        #expect(advisor.request(prompt: prompt + "\nquality-reject-demo", trace: { trace.append($0) }) { text in advice = text; adviserFinished = true })
+        try await wait("拦截随口聊低质量回复") { adviserFinished }
+        #expect(CompanionSpeech.review(advice ?? "", recentLines: []) == .rejected(.narration))
+        #expect(trace.last == "reply_received")
         adviserFinished = false; advice = nil; trace.removeAll()
         #expect(advisor.request(prompt: "503-demo", trace: { trace.append($0) }) { text in advice = text; adviserFinished = true })
         try await wait("独立 pi 服务不可用") { adviserFinished }
