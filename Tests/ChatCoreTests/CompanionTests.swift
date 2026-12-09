@@ -5,7 +5,8 @@ import ChatCore
 struct CompanionTests {
     @Test func defaultsAndProbability() {
         var options = CompanionOptions(); let gate = CompanionGate()
-        #expect(!options.enabled && options.usePi)
+        #expect(options.enabled && options.usePi && !options.shareWindowTitle)
+        options.enabled = false
         #expect(gate.proposal(now: 0, options: options, roll: 0, jitter: 0) == nil)
         options.enabled = true
         #expect(gate.proposal(now: 0, options: options, roll: 0.35, jitter: 1) == nil)
@@ -35,19 +36,26 @@ struct CompanionTests {
         let local = try JSONDecoder().decode(CompanionOptions.self, from: Data(#"{"enabled":true,"usePi":false,"humor":4}"#.utf8))
         #expect(local.enabled && !local.usePi && local.humor == 4)
     }
-    @Test func windowTitleRequiresExplicitOptInAndMatchingEligibleApp() throws {
-        var options = try JSONDecoder().decode(CompanionOptions.self, from: Data(#"{"enabled":true,"usePi":true}"#.utf8))
-        #expect(!options.shareWindowTitle && options.titleAppID == nil)
-        #expect(!options.sendsTitle(for: "com.apple.dt.Xcode"))
+    @Test func titlesUseOneOptInButNeverMigrateOldPerAppConsent() throws {
+        var options = try JSONDecoder().decode(CompanionOptions.self, from: Data(#"{"enabled":true,"usePi":true,"shareWindowTitle":true,"titleAppID":"com.apple.dt.Xcode"}"#.utf8))
+        #expect(!options.shareWindowTitle && !options.sendsTitle(for: "com.apple.dt.Xcode"))
         options.shareWindowTitle = true
-        #expect(!options.sendsTitle(for: "com.apple.dt.Xcode"))
-        options.titleAppID = "com.apple.dt.Xcode"
         #expect(options.sendsTitle(for: "com.apple.dt.Xcode"))
-        #expect(!options.sendsTitle(for: "com.microsoft.VSCode"))
+        #expect(options.sendsTitle(for: "com.microsoft.VSCode"))
+        #expect(!options.sendsTitle(for: "com.apple.Safari"))
+        #expect(!options.sendsTitle(for: "com.apple.MobileSMS"))
+        let saved = try JSONDecoder().decode(CompanionOptions.self, from: JSONEncoder().encode(options))
+        #expect(saved == options)
         options.usePi = false
         #expect(!options.sendsTitle(for: "com.apple.dt.Xcode"))
-        options.usePi = true; options.titleAppID = "com.apple.Safari"
-        #expect(!options.sendsTitle(for: "com.apple.Safari"))
+    }
+    @Test func casualRepliesHaveNoBannerAndCanBeSkipped() {
+        #expect(CompanionSpeech.casualLine(" 陪伴：先喝口水。 ") == "先喝口水。")
+        #expect(CompanionSpeech.casualLine("Pi: 随口聊：SKIP") == nil)
+        #expect(CompanionSpeech.casualLine("  ") == nil)
+        #expect(CompanionSpeech.casualLine("先喝口水。") == "先喝口水。")
+        let prompt = CompanionSpeech.contextPrompt(.browser, humor: 3, event: .windowFocused)
+        #expect(prompt.contains("切换焦点窗口") && prompt.contains("浏览器") && prompt.contains("SKIP"))
     }
     @Test func titleAndSelectionPayloadsAreBoundedAndQuoted() throws {
         let generic = CompanionSpeech.contextPrompt(.coding, humor: 2)

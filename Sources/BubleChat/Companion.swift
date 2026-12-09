@@ -4,12 +4,26 @@ import SwiftUI
 import ChatCore
 
 @MainActor final class Companion: ObservableObject {
-    @Published var options: CompanionOptions { didSet { if options != oldValue { save(); refresh() } } }
+    @Published var options: CompanionOptions {
+        didSet {
+            guard options != oldValue else { return }
+            save()
+            if options.enabled != oldValue.enabled { refresh() } else { cancelAutomatic() }
+        }
+    }
     @Published private(set) var problem: String?
     private let file: URL, advisor: MonitorAdvisor, chat: ChatSession, show: (String) -> Void
     private let workspace = NSWorkspace.shared
     private var listeners = Set<AnyCancellable>(), pending: Task<Void, Never>?
-    private var gate = CompanionGate(), generation = UUID(), running = false, sessionAvailable = true
+    private lazy var focusEvents = FocusedWindowEvents { [weak self] pid in
+        guard let self, self.sessionAvailable, ForegroundTitleReader.authorized,
+              let app = self.workspace.frontmostApplication, app.processIdentifier == pid else { return }
+        self.cancelAutomatic()
+        self.consider(app, event: .windowFocused)
+    }
+    private var gate = CompanionGate(), generation = UUID(), running = false
+    private var suspensions = Set<Notification.Name>()
+    private var sessionAvailable: Bool { suspensions.isEmpty }
     private var lastLine: String?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
@@ -22,46 +36,61 @@ import ChatCore
     func stop() { running = false; refresh() }
     private func cancelAutomatic() { pending?.cancel(); pending = nil; generation = UUID(); advisor.cancel() }
     private func refresh() {
-        cancelAutomatic(); listeners.removeAll()
+        cancelAutomatic(); listeners.removeAll(); focusEvents.stop()
         guard running && options.enabled else { return }
+        followForeground()
         let center = workspace.notificationCenter
         center.publisher(for: NSWorkspace.didActivateApplicationNotification).receive(on: DispatchQueue.main).sink { [weak self] n in
             guard let self else { return }
             self.cancelAutomatic()
-            guard let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-            self.consider(app)
+            let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            self.followForeground(app)
+            if let app { self.consider(app, event: .applicationActivated) }
         }.store(in: &listeners)
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
-            center.publisher(for: name).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.sessionAvailable = false; self?.cancelAutomatic() }.store(in: &listeners)
+            center.publisher(for: name).receive(on: DispatchQueue.main).sink { [weak self] _ in
+                guard let self else { return }; self.suspensions.insert(name); self.cancelAutomatic(); self.focusEvents.stop()
+            }.store(in: &listeners)
         }
-        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
-            center.publisher(for: name).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.sessionAvailable = true }.store(in: &listeners)
+        for (name, inverse) in [(NSWorkspace.didWakeNotification, NSWorkspace.willSleepNotification),
+                                (NSWorkspace.screensDidWakeNotification, NSWorkspace.screensDidSleepNotification),
+                                (NSWorkspace.sessionDidBecomeActiveNotification, NSWorkspace.sessionDidResignActiveNotification)] {
+            center.publisher(for: name).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.suspensions.remove(inverse); self?.followForeground() }.store(in: &listeners)
         }
         chat.$phase.dropFirst().sink { [weak self] phase in
             if phase != .ready && phase != .offline { self?.cancelAutomatic() }
         }.store(in: &listeners)
     }
-    private func consider(_ app: NSRunningApplication) {
-        guard sessionAvailable, let id = app.bundleIdentifier, let category = CompanionContext(bundleID: id),
+    private func followForeground(_ suggested: NSRunningApplication? = nil) {
+        let app = suggested ?? workspace.frontmostApplication
+        guard running, options.enabled, sessionAvailable, let app,
+              let id = app.bundleIdentifier, CompanionContext(bundleID: id) != nil else {
+            focusEvents.stop(); return
+        }
+        focusEvents.follow(app.processIdentifier)
+    }
+    private func consider(_ app: NSRunningApplication, event: CompanionEvent) {
+        guard sessionAvailable, chat.phase == .ready || chat.phase == .offline,
+              let id = app.bundleIdentifier, let category = CompanionContext(bundleID: id),
               let delay = gate.proposal(now: now, options: options, roll: .random(in: 0..<1), jitter: .random(in: 0...1)) else { return }
         let token = generation, pid = app.processIdentifier
         pending = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) } catch { return }
             guard let self, !Task.isCancelled, self.canSpeak(token: token, pid: pid) else { return }
             let tone = self.options.humor
-            if self.options.usePi {
-                var title: String?
-                if self.options.sendsTitle(for: id) {
-                    title = await ForegroundTitleReader.title(pid: pid)
-                    guard !Task.isCancelled, self.canSpeak(token: token, pid: pid) else { return }
-                }
-                let accepted = self.advisor.request(prompt: CompanionSpeech.contextPrompt(category, humor: tone, title: title)) { [weak self] line in
-                    guard let self, self.canSpeak(token: token, pid: pid) else { return }
-                    self.emit(line.map { String($0.prefix(60)) } ?? self.local(category), automatic: true)
-                }
-                if accepted { return }
+            guard self.options.usePi else { self.emit(self.local(category), automatic: true); return }
+            var title: String?
+            if self.options.sendsTitle(for: id) {
+                title = await ForegroundTitleReader.title(pid: pid)
+                guard !Task.isCancelled, self.canSpeak(token: token, pid: pid) else { return }
             }
-            self.emit(self.local(category), automatic: true)
+            // Charge the cooldown even when pi fails, skips, or we discard an obsolete response.
+            self.gate.record(at: self.now)
+            self.advisor.request(prompt: CompanionSpeech.contextPrompt(category, humor: tone, title: title, event: event)) { [weak self] text in
+                guard let self, self.canSpeak(token: token, pid: pid),
+                      let line = text.flatMap(CompanionSpeech.casualLine), line != self.lastLine else { return }
+                self.emit(line, automatic: true)
+            }
         }
     }
     private func canSpeak(token: UUID, pid: pid_t) -> Bool {
@@ -75,7 +104,7 @@ import ChatCore
     }
     private func emit(_ line: String, automatic: Bool = false) {
         if automatic { gate.record(at: now); lastLine = line }
-        show("陪伴：" + line)
+        show(line)
     }
     func preview() { emit(local(.coding)) }
     private func save() {
@@ -90,9 +119,9 @@ import ChatCore
 struct CompanionSettings: View {
     @ObservedObject var companion: Companion
     var body: some View {
-        SettingsCard("陪伴模式", symbol: "sparkles") {
-            Toggle("偶尔根据应用切换聊一句", isOn: $companion.options.enabled)
-            Text("只感知受支持应用的切换（浏览器、编辑器、文件管理和笔记）。不读取网页正文、按键或输入框。切走后就取消还没说出口的话。")
+        SettingsCard("随口聊", symbol: "sparkles") {
+            Toggle("偶尔说一句", isOn: $companion.options.enabled)
+            Text("自动跟随受支持的前台应用。授予辅助功能权限后，也能感知同一个应用内的窗口切换，无需逐个选择应用。不读取网页正文、按键或输入框。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             LabeledContent("幽默度") {
@@ -109,19 +138,15 @@ struct CompanionSettings: View {
             }
             Text("符合条件的切换按概率抽样，随机等 12–60 秒。等待期间切换或开始聊天则取消；不会定时截屏，也不会一直说话。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Toggle("使用 pi 生成（发送应用类别）", isOn: $companion.options.usePi)
-            Text("默认只发应用类别和幽默度；pi 不可用时回退到本地短句。")
+            Toggle("由 pi 生成（默认）", isOn: $companion.options.usePi)
+            Text("默认只发事件类型、应用类别和幽默度；pi 不可用或没什么合适的话时保持安静。")
                 .font(.caption).foregroundStyle(.secondary)
             Divider()
-            Toggle("把选定应用的窗口标题用作 pi 上下文", isOn: $companion.options.shareWindowTitle)
+            Button("检查或请求辅助功能权限") { ForegroundTitleReader.requestAuthorization() }
+            Toggle("也把窗口标题发送给 pi", isOn: $companion.options.shareWindowTitle)
                 .disabled(!companion.options.enabled || !companion.options.usePi)
             if companion.options.shareWindowTitle {
-                Picker("允许读取标题的应用", selection: $companion.options.titleAppID) {
-                    Text("请选择一个应用").tag(nil as String?)
-                    ForEach(CompanionOptions.titleTargets, id: \.id) { app in Text(app.name).tag(Optional(app.id)) }
-                }
-                Button("检查或请求辅助功能权限") { ForegroundTitleReader.requestAuthorization() }
-                Text("仅在抽中评论后读取一次标题，可能包含文件名。明显敏感的标题会跳过，但无法识别所有私密标题。浏览器标题不读取；未授权时仅用应用类别。")
+                Text("仅在抽中后读取受支持应用的标题，可能包含文件名；过滤无法识别所有私密标题。浏览器标题不读取。未授权时不会读取标题。")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Text("想讨论一段文字？选中文字后，在原应用的「服务」菜单中选「用 Buble Chat 讨论选中文字」，确认后才发送。")

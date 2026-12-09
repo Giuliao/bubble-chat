@@ -54,7 +54,7 @@ struct SettingsCard<Content: View>: View {
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case appearance = "文字与颜色", placement = "位置与打字", timing = "显示时间", monitors = "主动提醒", companion = "陪伴模式", connection = "pi 连接"
+    case appearance = "文字与颜色", placement = "位置与打字", timing = "显示时间", monitors = "主动提醒", companion = "随口聊", connection = "pi 连接"
     var id: Self { self }
     var isBubble: Bool { self == .appearance || self == .placement || self == .timing }
     var icon: String {
