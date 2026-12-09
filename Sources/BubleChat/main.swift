@@ -7,11 +7,13 @@ import BubbleDesktop
 final class ChatPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
-    override func cancelOperation(_ sender: Any?) { orderOut(sender) }
+    // This borderless panel has no standard close button. Keep the window and its view for reopening.
+    override func performClose(_ sender: Any?) { orderOut(sender) }
+    override func cancelOperation(_ sender: Any?) { performClose(sender) }
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let session = ChatSession()
     var panel: ChatPanel!, statusItem: NSStatusItem!
     private let statusMenu = NSMenu()
@@ -83,6 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let appItem = NSMenuItem(), appMenu = NSMenu(title: "Buble Chat")
         let pref = appMenu.addItem(withTitle: "设置…", action: #selector(settings), keyEquivalent: ","); pref.target = self
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "关闭窗口", action: #selector(closeKeyWindow(_:)), keyEquivalent: "w").target = self
         appMenu.addItem(.separator()); appMenu.addItem(withTitle: "退出 Buble Chat", action: #selector(quit), keyEquivalent: "q").target = self
         menu.addItem(appItem); appItem.submenu = appMenu; menu.addItem(editItem); editItem.submenu = edit; NSApp.mainMenu = menu
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -104,7 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.isFloatingPanel = true; panel.level = .floating; panel.hidesOnDeactivate = false
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.isReleasedWhenClosed = false
         panel.title = "Buble Chat"; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.contentView = NSHostingView(rootView: ChatOverlay(chat: session, activity: activity, settings: { [weak self] in self?.settings() }, hide: { [weak self] in self?.panel.orderOut(nil) }))
+        panel.contentView = NSHostingView(rootView: ChatOverlay(chat: session, activity: activity, settings: { [weak self] in self?.settings() }, close: { [weak self] in self?.panel.performClose(nil) }))
         // Do not activate or order the chat panel on screen during launch.
         session.connect(); monitors.start(); companion.start()
         NSApp.servicesProvider = self
@@ -144,7 +148,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true); panel.alphaValue = 0; panel.makeKeyAndOrderFront(nil)
         NSAnimationContext.runAnimationGroup { context in context.duration = 0.15; panel.animator().alphaValue = 1 }
     }
-    @objc func toggle() { if panel.isVisible { panel.orderOut(nil) } else { show() } }
+    @objc func toggle() { if panel.isVisible { panel.performClose(nil) } else { show() } }
+    private var closableKeyWindow: NSWindow? {
+        guard let window = NSApp.keyWindow, window.isVisible, !window.isSheet, window.attachedSheet == nil,
+              window === panel || window.styleMask.contains(.closable) else { return nil }
+        return window
+    }
+    @objc private func closeKeyWindow(_ sender: Any?) { closableKeyWindow?.performClose(sender) }
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(closeKeyWindow(_:)) { return closableKeyWindow != nil }
+        return true
+    }
     @objc func openDiagnostics() {
         if diagnosticsWindow == nil {
             let view = DiagnosticsView(log: log, testBubble: { [weak self] in self?.companion.preview() },

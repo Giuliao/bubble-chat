@@ -20,7 +20,7 @@ struct ChatOverlay: View {
     @ObservedObject var chat: ChatSession
     @ObservedObject var activity: ActivityHistory
     let settings: () -> Void
-    let hide: () -> Void
+    let close: () -> Void
     @StateObject private var composer = Composer()
     @FocusState private var editing: Bool
     private var status: String {
@@ -38,7 +38,7 @@ struct ChatOverlay: View {
                 HStack(spacing: 14) {
                     Button(action: settings) { Image(systemName: "gearshape") }.help("设置").accessibilityLabel("设置")
                     Button { chat.newSession() } label: { Image(systemName: "square.and.pencil") }.disabled(chat.phase != .ready).help("新对话（保留原会话文件）").accessibilityLabel("新对话")
-                    Button(action: hide) { Image(systemName: "minus") }.help("隐藏到菜单栏").accessibilityLabel("隐藏到菜单栏")
+                    Button(action: close) { Image(systemName: "xmark") }.help("关闭聊天窗口 (⌘W)").accessibilityLabel("关闭聊天窗口")
                 }.buttonStyle(.plain)
             }.padding(.horizontal, 16).frame(height: 44)
             Divider().overlay(Color.white.opacity(0.10))
