@@ -54,11 +54,11 @@ struct SettingsCard<Content: View>: View {
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case appearance = "文字与颜色", placement = "位置与打字", timing = "显示时间", monitors = "主动提醒", connection = "pi 连接"
+    case appearance = "文字与颜色", placement = "位置与打字", timing = "显示时间", monitors = "主动提醒", companion = "陪伴模式", connection = "pi 连接"
     var id: Self { self }
     var isBubble: Bool { self == .appearance || self == .placement || self == .timing }
     var icon: String {
-        switch self { case .appearance: return "textformat"; case .placement: return "rectangle.3.group"; case .timing: return "timer"; case .monitors: return "bell.badge"; case .connection: return "terminal" }
+        switch self { case .appearance: return "textformat"; case .placement: return "rectangle.3.group"; case .timing: return "timer"; case .monitors: return "bell.badge"; case .companion: return "sparkles"; case .connection: return "terminal" }
     }
 }
 
@@ -69,6 +69,7 @@ struct AllSettings: View {
     @StateObject private var coordinates = CoordinatesDraft()
     @ObservedObject var prefs: BubblePreferences
     let monitor: MonitorCoordinator
+    let companion: Companion
     @ObservedObject var connection: ConnectionDraft
     let preview, openFolder: () -> Void
     var body: some View {
@@ -89,6 +90,7 @@ struct AllSettings: View {
                         switch page {
                         case .appearance, .placement, .timing: BubbleSettings(page: page, prefs: prefs)
                         case .monitors: MonitorSettings(monitor: monitor, draft: coordinates)
+                        case .companion: CompanionSettings(companion: companion)
                         case .connection: piSection
                         }
                     }.frame(maxWidth: .infinity, alignment: .topLeading).padding(18)

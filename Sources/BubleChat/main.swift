@@ -19,10 +19,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var prefs = BubblePreferences(root: session.root)
     lazy var bubbles = BubblePresenter(prefs: prefs, session: session)
     lazy var monitors = MonitorCoordinator(root: session.root, show: { [weak self] in self?.bubbles.showMonitorAlert($0) })
+    lazy var companion = Companion(chat: session, show: { [weak self] in self?.bubbles.showMonitorAlert($0) })
     private var preferencesWindow: NSWindow?
     @objc func settings() {
         if preferencesWindow == nil {
-            let view = AllSettings(prefs: prefs, monitor: monitors, connection: ConnectionDraft(root: session.root),
+            let view = AllSettings(prefs: prefs, monitor: monitors, companion: companion, connection: ConnectionDraft(root: session.root),
                                    preview: { [weak self] in self?.bubbles.preview() }, openFolder: { [weak self] in self?.openConfig() })
             let host = NSHostingController(rootView: view)
             host.sizingOptions = []
@@ -75,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.isReleasedWhenClosed = false
         panel.title = "Buble Chat"; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = NSHostingView(rootView: ChatOverlay(chat: session, settings: { [weak self] in self?.settings() }, hide: { [weak self] in self?.panel.orderOut(nil) }))
-        show(); session.connect(); monitors.start()
+        show(); session.connect(); monitors.start(); companion.start()
     }
     @objc private func openStatusMenu(_ button: NSStatusBarButton) {
         guard !trackingStatusMenu, let window = button.window else { return }
@@ -110,7 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { show(); return true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !quitting else { return .terminateLater }; quitting = true
-        monitors.stop()
+        companion.stop(); monitors.stop()
         session.close { DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) } }
         return .terminateLater
     }

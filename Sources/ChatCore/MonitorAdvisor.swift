@@ -10,6 +10,9 @@ public final class MonitorAdvisor {
     public func cancel() { token = nil; child?.close(); child = nil }
     /// Returns false if another event already has a pending request.
     @discardableResult public func request(_ alert: MonitorAlert, completion: @escaping (String?) -> Void) -> Bool {
+        request(prompt: alert.prompt, completion: completion)
+    }
+    @discardableResult public func request(prompt: String, completion: @escaping (String?) -> Void) -> Bool {
         guard token == nil else { return false }
         let id = UUID(); token = id
         var final: String?
@@ -33,7 +36,7 @@ public final class MonitorAdvisor {
                 }
             }, failure: { _ in finish(nil) }, exit: { _ in finish(nil) })
             child = peer
-            try peer.send(["id": id.uuidString, "type": "prompt", "message": alert.prompt]) { _ in finish(nil) }
+            try peer.send(["id": id.uuidString, "type": "prompt", "message": prompt]) { _ in finish(nil) }
             DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { finish(nil) }
         } catch { finish(nil) }
         return true
