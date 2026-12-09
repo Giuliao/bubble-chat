@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import ChatCore
+import BubbleDesktop
 
 final class ChatPanel: NSPanel {
     override var canBecomeKey: Bool { true }
@@ -12,6 +13,8 @@ final class ChatPanel: NSPanel {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let session = ChatSession()
     var panel: ChatPanel!, statusItem: NSStatusItem!
+    private let statusMenu = NSMenu()
+    private var trackingStatusMenu = false
     private var quitting = false
     lazy var prefs = BubblePreferences(root: session.root)
     lazy var bubbles = BubblePresenter(prefs: prefs, session: session)
@@ -59,11 +62,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: "Buble Chat")
         statusItem.button?.toolTip = "Buble Chat"
-        let actions = NSMenu()
+        let actions = statusMenu
         for (title, selector) in [("显示 / 隐藏聊天", #selector(toggle)), ("气泡设置…", #selector(settings)), ("主动提醒…", #selector(monitorSettings)), ("打开配置目录", #selector(openConfig)), ("退出 Buble Chat", #selector(quit))] {
             let item = actions.addItem(withTitle: title, action: selector, keyEquivalent: ""); item.target = self
         }
-        statusItem.menu = actions
+        if let button = statusItem.button {
+            button.imagePosition = .imageOnly
+            button.image?.isTemplate = true
+            button.target = self; button.action = #selector(openStatusMenu(_:))
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
         let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         panel = ChatPanel(contentRect: NSRect(x: max(screen.minX, screen.maxX - 408), y: screen.minY + 22, width: 386, height: 280), styleMask: [.borderless], backing: .buffered, defer: false)
         panel.isFloatingPanel = true; panel.level = .floating; panel.hidesOnDeactivate = false
@@ -71,6 +79,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.title = "Buble Chat"; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = NSHostingView(rootView: ChatOverlay(chat: session, settings: { [weak self] in self?.settings() }, hide: { [weak self] in self?.panel.orderOut(nil) }))
         show(); session.connect(); monitors.start()
+    }
+    @objc private func openStatusMenu(_ button: NSStatusBarButton) {
+        guard !trackingStatusMenu, let window = button.window else { return }
+        // Recompute on every click: the item can move or be on a non-primary display.
+        let rect = window.convertToScreen(button.convert(button.bounds, to: nil))
+        let screen = NSScreen.screens.first { $0.frame.contains(CGPoint(x: rect.midX, y: rect.midY)) } ?? window.screen
+        guard let screen else { return }
+        statusMenu.update()
+        let anchor = StatusMenuPlacement.anchor(button: rect, menuWidth: statusMenu.size.width, usable: screen.visibleFrame, rtl: NSApp.userInterfaceLayoutDirection == .rightToLeft)
+        trackingStatusMenu = true; button.highlight(true)
+        defer { button.highlight(false); trackingStatusMenu = false }
+        statusMenu.popUp(positioning: nil, at: anchor, in: nil)
     }
     func show() {
         NSApp.activate(ignoringOtherApps: true); panel.alphaValue = 0; panel.makeKeyAndOrderFront(nil)
