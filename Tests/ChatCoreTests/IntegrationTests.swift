@@ -122,14 +122,18 @@ struct IntegrationTests {
         var voice = VoiceTurn(), voicePackets: [String] = []
         let voiceSub = chat.liveOutput.sink { if $0.final { voicePackets.append($0.text) } }; defer { voiceSub.cancel() }
         let previousCount = chat.lines.count
-        let start = voice.toggleRecording(), stop = voice.toggleRecording()
-        #expect(start == .start && stop == .finish && voice.confirmedCandidate == nil)
-        #expect(voice.complete(" 我想接着聊这个话题 ") == .ready("我想接着聊这个话题"))
+        let start = voice.toggleRecording(), stop = voice.requestSend()
+        let beforeFinal = voice.takeSendCandidate()
+        #expect(start == .start && stop && beforeFinal == nil)
+        let result = voice.complete(" 我想接着聊这个话题 ")
+        #expect(result == .ready("我想接着聊这个话题"))
         #expect(chat.lines.count == previousCount && voicePackets.isEmpty)
-        let confirmed = try #require(voice.confirmedCandidate)
-        voice.discard()
+        let candidate = voice.takeSendCandidate()
+        let confirmed = try #require(candidate)
+        let duplicate = voice.takeSendCandidate()
+        #expect(duplicate == nil)
         #expect(chat.send(confirmed))
-        try await wait("语音确认后的气泡回复", session: chat) { chat.phase == .ready }
+        try await wait("按一次 Enter 后的气泡回复", session: chat) { chat.phase == .ready }
         #expect(chat.lines.count == previousCount + 2)
         #expect(chat.lines.dropLast().last?.text == confirmed)
         #expect(voicePackets == ["气泡就绪"])

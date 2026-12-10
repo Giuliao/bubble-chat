@@ -1,17 +1,25 @@
 import Foundation
 
-/// Key presses toggle recording. A separate confirmation is required to send a draft.
+/// A single Enter can request sending while recording; only a completed transcript can be sent.
 public struct VoiceTurn {
     public enum Phase: Equatable { case idle, recording, processing, preview(String) }
     public enum RecordAction: Equatable { case start, finish, ignored }
     public enum Transcript: Equatable { case ignored, empty, tooLong, ready(String) }
     public static let maxCharacters = 360
     public private(set) var phase: Phase = .idle
+    public private(set) var sendRequested = false
     public init() {}
+
+    /// The user can press Enter before the final result arrives. This does not send a partial result.
+    @discardableResult public mutating func requestSend() -> Bool {
+        guard phase != .idle else { return false }
+        sendRequested = true
+        return finishRecording()
+    }
 
     public mutating func toggleRecording() -> RecordAction {
         switch phase {
-        case .idle, .preview: phase = .recording; return .start
+        case .idle, .preview: sendRequested = false; phase = .recording; return .start
         case .recording: _ = finishRecording(); return .finish
         case .processing: return .ignored
         }
@@ -32,5 +40,10 @@ public struct VoiceTurn {
         guard case let .preview(text) = phase else { return nil }
         return text
     }
-    public mutating func discard() { phase = .idle }
+    public mutating func takeSendCandidate() -> String? {
+        guard sendRequested, let candidate = confirmedCandidate else { return nil }
+        discard()
+        return candidate
+    }
+    public mutating func discard() { phase = .idle; sendRequested = false }
 }

@@ -17,6 +17,39 @@ struct VoiceTurnTests {
         #expect(turn.confirmedCandidate == nil && turn.phase == .idle)
     }
 
+    @Test func oneEnterDuringRecordingSendsFinalExactlyOnce() {
+        var turn = VoiceTurn()
+        _ = turn.toggleRecording()
+        let stopsRecording = turn.requestSend()
+        #expect(stopsRecording && turn.phase == .processing && turn.sendRequested)
+        let beforeFinal = turn.takeSendCandidate()
+        let secondEnter = turn.requestSend()
+        #expect(beforeFinal == nil && !secondEnter)
+        let result = turn.complete("好，发这段。")
+        #expect(result == .ready("好，发这段。"))
+        let first = turn.takeSendCandidate(), duplicate = turn.takeSendCandidate()
+        #expect(first == "好，发这段。" && duplicate == nil && turn.phase == .idle)
+    }
+
+    @Test func escapeWhileFinalizingDisarmsPendingSend() {
+        var turn = VoiceTurn()
+        _ = turn.toggleRecording(); _ = turn.requestSend()
+        turn.discard()
+        let late = turn.complete("旧转写")
+        let candidate = turn.takeSendCandidate()
+        #expect(late == .ignored && candidate == nil && !turn.sendRequested)
+    }
+
+    @Test func stopAloneDoesNotSubmitAndEnterSendsThePreview() {
+        var turn = VoiceTurn()
+        _ = turn.toggleRecording(); _ = turn.toggleRecording(); _ = turn.complete("只停录")
+        let beforeEnter = turn.takeSendCandidate()
+        #expect(beforeEnter == nil && !turn.sendRequested)
+        let startsFinalizing = turn.requestSend()
+        let afterEnter = turn.takeSendCandidate()
+        #expect(!startsFinalizing && afterEnter == "只停录")
+    }
+
     @Test func recordingLimitStopsOnceAndPreviewCanBeReplaced() {
         var turn = VoiceTurn()
         _ = turn.toggleRecording()

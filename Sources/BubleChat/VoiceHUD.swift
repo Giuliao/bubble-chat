@@ -10,7 +10,9 @@ import BubbleDesktop
     }
     private let prefs: BubblePreferences
     private let signal = VoiceMeterSignal()
+    private let transcript = VoiceTranscriptSignal()
     private var recording = false
+    private var showingTurn = false
     init(prefs: BubblePreferences) { self.prefs = prefs }
 
     private lazy var panel: Panel = {
@@ -24,14 +26,39 @@ import BubbleDesktop
     // NSScreen.main follows the key window; the first screen is the primary display.
     private var screen: NSScreen? { NSScreen.screens.first }
 
-    func showRecording() {
+    func showRecording(hint: String) {
         guard let screen else { hide(); return }
-        signal.feedback = VoiceFeedback(); signal.time = 0; recording = true
-        let size = VoiceFeedback.capsuleSize
-        let view = VoiceMeter(signal: signal).frame(width: size.width, height: size.height)
-            .accessibilityLabel("正在录音，再按一次录音快捷键停止")
-            .modifier(VoiceSurface(prefs: prefs, radius: size.height / 2))
-        present(NSHostingView(rootView: view), size: size, screen: screen)
+        signal.feedback = VoiceFeedback(); signal.time = 0; recording = true; showingTurn = true
+        transcript.lines = []; transcript.stage = nil; transcript.hint = hint
+        transcript.width = min(310, max(1, screen.visibleFrame.width - 40))
+        transcript.height = 0
+        let host = NSHostingView(rootView: VoiceTurnView(transcript: transcript, meter: signal, prefs: prefs))
+        host.sizingOptions = []
+        present(host, size: turnSize, screen: screen)
+    }
+
+    private var turnSize: NSSize {
+        NSSize(width: transcript.width, height: VoiceFeedback.capsuleSize.height + 17 + (transcript.height > 0 ? transcript.height + 8 : 0))
+    }
+
+    func updateTranscript(_ lines: [String]) {
+        guard showingTurn, let screen, transcript.lines != lines else { return }
+        // Measure wrapped text for a bottom-anchored stack with a bounded footprint.
+        let maxHeight = min(230, max(48, screen.visibleFrame.height * 0.40))
+        let width = max(1, transcript.width - 28)
+        let height = lines.reduce(CGFloat(0)) { total, line in
+            let text = NSAttributedString(string: line, attributes: [.font: NSFont.systemFont(ofSize: 13)])
+            let rect = text.boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading])
+            return total + ceil(rect.height) + 21
+        }
+        transcript.height = min(maxHeight, height)
+        transcript.lines = lines
+        panel.setFrame(VoiceFeedback.dockFrame(content: turnSize, screen: screen.frame, usable: screen.visibleFrame), display: true)
+    }
+
+    func setStage(_ stage: String, hint: String) {
+        guard showingTurn else { return }
+        recording = false; transcript.stage = stage; transcript.hint = hint
     }
 
     func updateLevel(_ level: Double) {
@@ -44,8 +71,8 @@ import BubbleDesktop
 
     func show(_ title: String, _ detail: String, symbol: String) {
         guard let screen else { hide(); return }
-        recording = false
-        let width = min(title.hasPrefix("转写预览") ? 320 : 236, max(1, screen.visibleFrame.width - 40))
+        hide()
+        let width = min(236, max(1, screen.visibleFrame.width - 40))
         let view = VoiceCard(title: title, detail: detail, symbol: symbol).frame(width: width)
             .modifier(VoiceSurface(prefs: prefs, radius: 12))
         let host = NSHostingView(rootView: view)
@@ -57,7 +84,8 @@ import BubbleDesktop
         panel.orderFrontRegardless()
     }
     func hide() {
-        recording = false
+        recording = false; showingTurn = false
+        transcript.lines = []; transcript.height = 0; transcript.stage = nil; transcript.hint = ""
         guard panel.contentView != nil else { return }
         panel.orderOut(nil); panel.contentView = nil
     }
@@ -66,6 +94,63 @@ import BubbleDesktop
 private final class VoiceMeterSignal: ObservableObject {
     @Published var feedback = VoiceFeedback()
     var time: TimeInterval = 0
+}
+
+private final class VoiceTranscriptSignal: ObservableObject {
+    @Published var lines: [String] = []
+    @Published var stage: String?
+    @Published var hint = ""
+    @Published var height: CGFloat = 0
+    var width: CGFloat = 310
+}
+
+private struct VoiceTurnView: View {
+    @ObservedObject var transcript: VoiceTranscriptSignal
+    let meter: VoiceMeterSignal
+    let prefs: BubblePreferences
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    private let bottom = "voice-latest"
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if transcript.height > 0 {
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        VStack(spacing: 5) {
+                            ForEach(transcript.lines.indices, id: \.self) { index in
+                                Text(verbatim: transcript.lines[index]).font(.system(size: 13))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.horizontal, 11).padding(.vertical, 7)
+                                    .modifier(VoiceSurface(prefs: prefs, radius: 12))
+                                    .transition(.asymmetric(insertion: .offset(y: 8).combined(with: .opacity), removal: .identity))
+                            }
+                            Color.clear.frame(height: 1).id(bottom)
+                        }.frame(maxWidth: .infinity)
+                            .padding(.horizontal, 3)
+                            .animation(reducedMotion ? nil : .easeOut(duration: 0.16), value: transcript.lines.count)
+                    }.scrollIndicators(.hidden)
+                        .onAppear { scroll.scrollTo(bottom, anchor: .bottom) }
+                        .onChange(of: transcript.lines) { _ in scroll.scrollTo(bottom, anchor: .bottom) }
+                }.frame(height: transcript.height)
+                    .padding(.bottom, 8)
+            }
+            if let stage = transcript.stage {
+                Text(verbatim: stage).font(.system(size: 11, weight: .medium))
+                    .padding(.horizontal, 12).frame(height: VoiceFeedback.capsuleSize.height)
+                    .modifier(VoiceSurface(prefs: prefs, radius: 13))
+            } else {
+                VoiceMeter(signal: meter)
+                    .frame(width: VoiceFeedback.capsuleSize.width, height: VoiceFeedback.capsuleSize.height)
+                    .accessibilityLabel("正在录音")
+                    .modifier(VoiceSurface(prefs: prefs, radius: 13))
+            }
+            Text(verbatim: transcript.hint).font(.system(size: 9, weight: .medium))
+                .padding(.horizontal, 8).frame(height: 14)
+                .modifier(VoiceSurface(prefs: prefs, radius: 7))
+                .padding(.top, 3)
+        }.frame(width: transcript.width)
+            .frame(maxHeight: .infinity, alignment: .bottom)
+    }
 }
 
 private struct VoiceMeter: View {

@@ -40,7 +40,8 @@ import SwiftUI
     private let recognition = VoiceRecognition()
     private let hud: VoiceHUD
     private lazy var shortcuts = VoiceHotKeys { [weak self] action, pressed in self?.handle(action, pressed: pressed) }
-    private var turn = VoiceTurn(), deadline: DispatchWorkItem?, auth: Task<Void, Never>?
+    private var turn = VoiceTurn(), draft = VoiceDraft(), deadline: DispatchWorkItem?, auth: Task<Void, Never>?
+    private var bareKeysActive = false
     private var authorizationGeneration = UUID()
     private var offeredPermissionSetup = false
     private var observers = Set<AnyCancellable>()
@@ -137,14 +138,15 @@ import SwiftUI
         case (.record, false):
             recordKeyHeld = false
             // Release only clears key-repeat protection; it never stops or sends.
-        case (.confirm, true):
-            guard !confirmationHeld else { return }
+        case (.enter, true), (.keypadEnter, true), (.confirm, true):
+            guard turn.phase != .idle, !confirmationHeld else { return }
             confirmationHeld = true
-            confirm()
-        case (.confirm, false): confirmationHeld = false
-        case (.cancel, true):
+            enter()
+        case (.enter, false), (.keypadEnter, false), (.confirm, false): confirmationHeld = false
+        case (.escape, true), (.cancel, true):
             guard auth != nil || turn.phase != .idle else { return }
-            cancelPermissionRequest(); abandon(); notice("已取消", "没有发送任何文字。", symbol: "xmark.circle")
+            log.note("voice canceled")
+            cancelPermissionRequest(); abandon()
         default: break
         }
     }
@@ -174,12 +176,21 @@ import SwiftUI
         }
         guard turn.toggleRecording() == .start else { return }
         stopDeadline(); hud.hide()
+        draft = VoiceDraft(); confirmationHeld = false
+        bareKeysActive = shortcuts.beginSessionKeys()
+        if !bareKeysActive { log.note("voice plain_keys_unavailable") }
         startRecording()
     }
     private func startRecording() {
         do {
             try recognition.start(locale: Locale(identifier: options.language.rawValue), level: { [weak self] value in
-                self?.hud.updateLevel(value)
+                guard let self, self.turn.phase == .recording else { return }
+                self.draft.observe(level: value, at: ProcessInfo.processInfo.systemUptime)
+                self.hud.updateLevel(value)
+            }, partial: { [weak self] text in
+                guard let self, self.turn.phase == .recording || self.turn.phase == .processing else { return }
+                self.draft.replace(with: text)
+                self.hud.updateTranscript(self.draft.bubbles)
             }, diagnostic: { [log] domain, code in
                 log.note("voice speech_error domain=\(domain) code=\(code)")
             }) { [weak self] result in
@@ -188,7 +199,7 @@ import SwiftUI
         } catch { failure(error as? VoiceRecognition.Failure ?? .recognition); return }
         dictationBlocked = false
         log.note("voice recording_started")
-        hud.showRecording()
+        hud.showRecording(hint: voiceKeyHint)
         after(40) { [weak self] in
             guard let self, self.turn.finishRecording() else { return }
             self.finish()
@@ -196,7 +207,7 @@ import SwiftUI
     }
     private func finish() {
         recognition.finishRecording()
-        hud.show("正在转写", "", symbol: "text.bubble")
+        hud.setStage(turn.sendRequested ? "正在整理后发送…" : "正在转写…", hint: voiceKeyHint)
         after(8) { [weak self] in self?.failure(.timeout) }
     }
     private func completed(_ result: Result<String, VoiceRecognition.Failure>) {
@@ -206,21 +217,33 @@ import SwiftUI
         case let .success(text):
             switch turn.complete(text) {
             case .ignored: break
-            case .empty: notice("没有识别到文字", "请再按一次录音快捷键。", symbol: "mic.slash")
-            case .tooLong: notice("语音草稿过长", "请缩短后重录；不会截断或发送。", symbol: "exclamationmark.circle")
-            case let .ready(draft): log.note("voice draft_ready"); preview(draft)
+            case .empty:
+                abandon(); notice("没有识别到文字", "请再按一次录音快捷键。", symbol: "mic.slash")
+            case .tooLong:
+                abandon(); notice("语音草稿过长", "请缩短后重录；不会截断或发送。", symbol: "exclamationmark.circle")
+            case .ready:
+                log.note("voice draft_ready")
+                if turn.sendRequested { sendDraft() }
+                else {
+                    draft.replace(with: text)
+                    hud.updateTranscript(draft.bubbles)
+                    hud.setStage("待发送", hint: voiceKeyHint)
+                    after(30) { [weak self] in self?.abandon() }
+                }
             }
         }
     }
-    private func preview(_ draft: String) {
+    private var voiceKeyHint: String {
         let chord = options.preset.title
-        let instructions = "\(chord)↩ 发送 · \(chord)⌫ 取消 · \(chord)R 重录"
-        hud.show("转写预览 · 尚未发送", draft + "\n\n" + instructions, symbol: "text.bubble")
-        after(30) { [weak self] in self?.abandon() }
+        return bareKeysActive ? "Enter 发送 · Esc 取消" : "\(chord)↩ 发送 · \(chord)⌫ 取消"
     }
-    private func confirm() {
-        guard let candidate = turn.confirmedCandidate else { return }
-        guard chat.phase == .ready else { return }
+    private func enter() {
+        if turn.requestSend() { finish() }
+        else if turn.confirmedCandidate != nil { sendDraft() }
+        else if turn.phase == .processing { hud.setStage("正在整理后发送…", hint: voiceKeyHint) }
+    }
+    private func sendDraft() {
+        guard let candidate = turn.takeSendCandidate() else { return }
         abandon()
         if chat.send(candidate) {
             log.note("voice draft_sent")
@@ -257,7 +280,8 @@ import SwiftUI
         after(seconds) { [weak self] in self?.hud.hide() }
     }
     private func abandon() {
-        stopDeadline(); recognition.cancel(); turn.discard(); hud.hide()
+        stopDeadline(); recognition.cancel(); turn.discard(); draft = VoiceDraft(); hud.hide()
+        shortcuts.endSessionKeys(); bareKeysActive = false; confirmationHeld = false
     }
     private func reset() { abandon() }
 
@@ -280,7 +304,7 @@ struct VoiceSettings: View {
                 ForEach(VoiceInput.Language.allCases) { Text($0.title).tag($0) }
             }
             let chord = voice.options.preset.title
-            Text("按一下 \(chord)R 开始录音，再按一下停止。看完转写后按 \(chord)↩ 发送，或按 \(chord)⌫ 取消。无需打开聊天窗口。")
+            Text("按一下 \(chord)R 开始，边说边显示文字。按 Enter 停止并发送，按 Esc 取消。再按录音快捷键则只停止，不发送。")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
             LabeledContent("麦克风", value: permissionTitle(voice.microphone))
             LabeledContent("语音识别", value: permissionTitle(voice.speech))
@@ -299,7 +323,7 @@ struct VoiceSettings: View {
                 }
                 Button("打开键盘设置（听写）") { voice.openDictationSettings() }
             }
-            Text("开启后先申请麦克风和语音识别权限，授权时不会录音。音频不保存、不上传；只有确认后的文字发送给 pi。")
+            Text("开启后先申请麦克风和语音识别权限，授权时不会录音。音频不保存、不上传；按 Enter 后才把最终转写发给 pi。普通键被占用时，胶囊会提示备用组合键。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let problem = voice.shortcutStatus ?? voice.problem { Text(problem).foregroundStyle(.orange) }
         }.onAppear { voice.visitSettings() }

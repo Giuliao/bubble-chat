@@ -1,9 +1,9 @@
 import Carbon
 import Foundation
 
-/// Routes only the three registered chords. No global key event monitor or event tap.
+/// Routes only registered shortcuts. Plain Enter/Esc are registered only during a voice turn.
 @MainActor final class VoiceHotKeys {
-    enum Action: UInt32 { case record = 1, confirm, cancel }
+    enum Action: UInt32 { case record = 1, confirm, cancel, enter, escape, keypadEnter }
     enum Preset: String, CaseIterable, Codable, Identifiable {
         case controlOptionShift, commandOptionShift
         var id: Self { self }
@@ -13,6 +13,7 @@ import Foundation
     private static let signature: OSType = 0x42756256 // BubV
     private var handler: EventHandlerRef?
     private var keys: [EventHotKeyRef] = []
+    private var sessionKeys: [EventHotKeyRef] = []
     private let onEvent: (Action, Bool) -> Void
     init(onEvent: @escaping (Action, Bool) -> Void) { self.onEvent = onEvent }
 
@@ -43,7 +44,26 @@ import Foundation
         return noErr
     }
 
+    /// These global shortcuts exist only while a voice turn is active. Release them on every exit path.
+    func beginSessionKeys() -> Bool {
+        endSessionKeys()
+        guard handler != nil else { return false }
+        for (action, key) in [(Action.enter, kVK_Return), (.escape, kVK_Escape), (.keypadEnter, kVK_ANSI_KeypadEnter)] {
+            var ref: EventHotKeyRef?
+            let status = RegisterEventHotKey(UInt32(key), 0, EventHotKeyID(signature: Self.signature, id: action.rawValue),
+                                             GetApplicationEventTarget(), UInt32(kEventHotKeyExclusive), &ref)
+            if status == noErr, let ref { sessionKeys.append(ref) }
+            else if action != .keypadEnter { endSessionKeys(); return false }
+        }
+        return true
+    }
+
+    func endSessionKeys() {
+        sessionKeys.forEach { _ = UnregisterEventHotKey($0) }; sessionKeys.removeAll()
+    }
+
     func stop() {
+        endSessionKeys()
         keys.forEach { _ = UnregisterEventHotKey($0) }; keys.removeAll()
         if let handler { RemoveEventHandler(handler) }; handler = nil
     }

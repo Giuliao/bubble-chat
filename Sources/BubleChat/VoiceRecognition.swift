@@ -66,7 +66,8 @@ private final class TapMeter {
 
     private var recognizer: SFSpeechRecognizer?
 
-    func start(locale: Locale, level: @escaping (Double) -> Void, diagnostic: @escaping (String, Int) -> Void, completion: @escaping (Result<String, Failure>) -> Void) throws {
+    func start(locale: Locale, level: @escaping (Double) -> Void, partial: @escaping (String) -> Void,
+               diagnostic: @escaping (String, Int) -> Void, completion: @escaping (Result<String, Failure>) -> Void) throws {
         cancel()
         guard Self.authorized else { throw Failure.permission }
         guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.supportsOnDeviceRecognition else { throw Failure.unsupported }
@@ -76,7 +77,7 @@ private final class TapMeter {
         guard format.sampleRate > 0, format.channelCount > 0 else { throw Failure.microphone }
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = true
-        request.shouldReportPartialResults = false
+        request.shouldReportPartialResults = true
         request.taskHint = .dictation
         self.engine = engine; self.request = request; self.recognizer = recognizer
         let meter = TapMeter(), token = self.token
@@ -96,7 +97,15 @@ private final class TapMeter {
             else if let failure {
                 let issue = LocalSpeechIssue(error: failure)
                 outcome = .failure(issue == .dictationDisabled ? .dictationDisabled : .recognition)
-            } else { return }
+            } else {
+                if let text = result?.bestTranscription.formattedString {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.token == token else { return }
+                        partial(text)
+                    }
+                }
+                return
+            }
             let detail = failure.map { error in
                 let knownDomains = ["kLSRErrorDomain", "kAFAssistantErrorDomain", "NSCocoaErrorDomain", "NSOSStatusErrorDomain"]
                 return (knownDomains.contains(error.domain) ? error.domain : "other", error.code)
