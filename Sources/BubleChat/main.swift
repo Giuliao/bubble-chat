@@ -121,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         panel.isFloatingPanel = true; panel.level = .floating; panel.hidesOnDeactivate = false
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.isReleasedWhenClosed = false
         panel.title = "Buble Chat"; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.contentView = NSHostingView(rootView: ChatOverlay(chat: session, activity: activity, settings: { [weak self] in self?.settings() }, close: { [weak self] in self?.panel.performClose(nil) }))
+        panel.contentView = NSHostingView(rootView: ChatOverlay(chat: session, activity: activity, prefs: prefs, settings: { [weak self] in self?.settings() }, close: { [weak self] in self?.panel.performClose(nil) }))
         // Do not activate or order the chat panel on screen during launch.
         session.connect(); monitors.start(); companion.start()
         NSApp.servicesProvider = self

@@ -65,6 +65,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 private final class PreferencesNavigation: ObservableObject { @Published var page: SettingsPage? = .theme }
 
 struct AllSettings: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @StateObject private var navigation = PreferencesNavigation()
     @StateObject private var coordinates = CoordinatesDraft()
     @ObservedObject var prefs: BubblePreferences
@@ -110,6 +112,42 @@ struct AllSettings: View {
         }.frame(minWidth: 640, minHeight: 360)
     }
     private var themeSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            themePicker
+            SettingsCard("聊天窗口背景", symbol: "macwindow") {
+                Toggle("毛玻璃", isOn: $prefs.value.chatFrostedGlass)
+                opacitySlider("聊天背景不透明度", value: $prefs.value.chatBackgroundOpacity,
+                              fallback: prefs.value.chatOpacity(dark: colorScheme == .dark))
+            }
+            SettingsCard("桌面气泡背景", symbol: "circle.dotted") {
+                Toggle("毛玻璃", isOn: $prefs.value.bubbleFrostedGlass)
+                opacitySlider("气泡背景不透明度", value: $prefs.value.bubbleBackgroundOpacity,
+                              fallback: prefs.value.forDisplay(systemDark: colorScheme == .dark).bezelColor.alpha)
+            }
+            if reduceTransparency {
+                Text("macOS 已开启「减少透明度」。背景暂以纯色显示，仍可调整并保存效果。")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("数值越低，底色越淡；100% 为纯色。开启毛玻璃时，0% 仍保留磨砂效果。文字不受影响。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+    private func opacitySlider(_ title: String, value: Binding<Double?>, fallback: Double) -> some View {
+        let level = Binding(get: { value.wrappedValue ?? fallback }, set: { value.wrappedValue = $0 })
+        let percent = level.wrappedValue.formatted(.percent.precision(.fractionLength(0)))
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.callout)
+            HStack {
+                Slider(value: level, in: BubbleOptions.backgroundOpacityRange, step: 0.01)
+                    .accessibilityLabel(title).accessibilityValue(percent)
+                Text(percent).monospacedDigit().foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
+                Button("默认") { value.wrappedValue = nil }
+                    .disabled(value.wrappedValue == nil).accessibilityLabel("恢复\(title)默认值")
+            }
+        }
+    }
+    private var themePicker: some View {
         SettingsCard("应用主题", symbol: SettingsPage.theme.icon) {
             Picker("应用主题", selection: $prefs.value.theme) {
                 Text("跟随系统").tag(AppTheme.system)

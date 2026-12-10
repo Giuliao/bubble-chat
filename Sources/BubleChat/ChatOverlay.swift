@@ -1,6 +1,14 @@
 import AppKit
 import SwiftUI
 import ChatCore
+import BubbleDesktop
+
+private struct ChatGlass: NSViewRepresentable {
+    func makeNSView(context: Context) -> FrostedBackdrop {
+        let effect = FrostedBackdrop(); effect.roundCorners(18); return effect
+    }
+    func updateNSView(_ view: FrostedBackdrop, context: Context) {}
+}
 
 // Native window dragging, scoped to the title strip; no event monitors or global shortcuts.
 private struct DragStrip: NSViewRepresentable {
@@ -18,9 +26,12 @@ final class Composer: ObservableObject {
 struct ChatOverlay: View {
     @ObservedObject var chat: ChatSession
     @ObservedObject var activity: ActivityHistory
+    @ObservedObject var prefs: BubblePreferences
     let settings: () -> Void
     let close: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private var backgroundOpacity: Double { prefs.value.chatOpacity(dark: scheme == .dark, reduceTransparency: reduceTransparency) }
     private var mint: Color {
         scheme == .dark ? Color(red: 0.55, green: 0.91, blue: 0.78) : Color(red: 0.02, green: 0.39, blue: 0.30)
     }
@@ -58,7 +69,14 @@ struct ChatOverlay: View {
             }
         }
         .foregroundStyle(.primary)
-        .background(panelColor.opacity(scheme == .dark ? 0.94 : 0.98), in: RoundedRectangle(cornerRadius: 18))
+        .background {
+            ZStack {
+                if prefs.value.chatFrostedGlass && !reduceTransparency && backgroundOpacity < 1 {
+                    ChatGlass().allowsHitTesting(false).accessibilityHidden(true)
+                }
+                RoundedRectangle(cornerRadius: 18).fill(panelColor.opacity(backgroundOpacity))
+            }
+        }
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.primary.opacity(0.13), lineWidth: 1))
     }
 

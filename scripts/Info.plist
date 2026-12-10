@@ -6,8 +6,8 @@
 <key>CFBundleIdentifier</key><string>local.buble-chat.desktop</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>BubleChat.icns</string>
-<key>CFBundleShortVersionString</key><string>0.10.0</string>
-<key>CFBundleVersion</key><string>27</string>
+<key>CFBundleShortVersionString</key><string>0.10.1</string>
+<key>CFBundleVersion</key><string>28</string>
 <key>NSServices</key><array><dict>
     <key>NSMenuItem</key><dict><key>default</key><string>用 Buble Chat 讨论选中文字</string></dict>
     <key>NSMessage</key><string>reviewSelection</string>

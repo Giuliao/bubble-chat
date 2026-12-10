@@ -13,6 +13,12 @@ import ChatCore
     private var cache = [BubbleFeed.Key: Measurement]()
     private var rows: [Row] = []
     var rowFrames: [CGRect] { rows.map(\.frame) }
+    public var backdrops: [(frame: CGRect, radius: CGFloat, opacity: Double)] {
+        rows.map { ($0.frame, cornerRadius(for: $0), $0.alpha) }
+    }
+    private func cornerRadius(for row: Row) -> CGFloat {
+        min(row.frame.height / 2, (cache[row.key]?.typography.font ?? 24) * 0.62)
+    }
     private var fill: NSColor = .black
     private func color(_ c: BubbleColor) -> NSColor { NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: c.alpha) }
     private let flags: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
@@ -61,7 +67,7 @@ import ChatCore
         for row in rows where row.frame.intersects(dirtyRect) {
             ctx.saveGState(); defer { ctx.restoreGState() }
             ctx.setAlpha(row.alpha); ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-            let radius = min(row.frame.height / 2, (cache[row.key]?.typography.font ?? 24) * 0.62)
+            let radius = cornerRadius(for: row)
             let plate = NSBezierPath(roundedRect: row.frame, xRadius: radius, yRadius: radius)
             plate.addClip(); fill.setFill(); plate.fill()
             let area = row.frame.insetBy(dx: dx, dy: dy)

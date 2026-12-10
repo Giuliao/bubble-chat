@@ -17,6 +17,8 @@ struct CaptionStackTests {
         stack.setFrameSize(two.size)
         #expect(one.maxY == two.maxY && two.height > one.height)
         let r = stack.rowFrames; try #require(r.count == 2)
+        #expect(stack.backdrops.map(\.frame) == r)
+        #expect(stack.backdrops.allSatisfy { $0.radius > 0 && $0.opacity == 1 })
         try #require(r[0].maxY + 12 <= r[1].minY); #expect(r[0].height > 50)
         // Exercise AppKit's actual glyph drawing, not just model rectangles. Use a known
         // scaled backing store and inspect every scanline of the transparent gutter.

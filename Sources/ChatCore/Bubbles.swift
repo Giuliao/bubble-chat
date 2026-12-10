@@ -22,6 +22,10 @@ public enum AppTheme: String, Codable, CaseIterable {
 public struct BubbleOptions: Codable, Equatable {
     public var theme: AppTheme = .system
     public var customBubbleColors = false
+    public var chatBackgroundOpacity: Double?
+    public var bubbleBackgroundOpacity: Double?
+    public var chatFrostedGlass = false
+    public var bubbleFrostedGlass = false
     public var anchor: BubbleAnchor = .topLeft
     public var flow: BubbleFlow = .downward
     public var seconds: Double = 6
@@ -45,6 +49,10 @@ public struct BubbleOptions: Codable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         theme = (try c.decodeIfPresent(String.self, forKey: .theme)).flatMap(AppTheme.init(rawValue:)) ?? .system
+        chatBackgroundOpacity = try c.decodeIfPresent(Double.self, forKey: .chatBackgroundOpacity)
+        bubbleBackgroundOpacity = try c.decodeIfPresent(Double.self, forKey: .bubbleBackgroundOpacity)
+        chatFrostedGlass = try c.decodeIfPresent(Bool.self, forKey: .chatFrostedGlass) ?? false
+        bubbleFrostedGlass = try c.decodeIfPresent(Bool.self, forKey: .bubbleFrostedGlass) ?? false
         anchor = try c.decodeIfPresent(BubbleAnchor.self, forKey: .anchor) ?? anchor
         flow = try c.decodeIfPresent(BubbleFlow.self, forKey: .flow) ?? flow
         seconds = try c.decodeIfPresent(Double.self, forKey: .seconds) ?? seconds
@@ -62,18 +70,25 @@ public struct BubbleOptions: Codable, Equatable {
             ?? (bezelColor != Self().bezelColor || textColor != Self().textColor)
     }
 
-    /// Apply the theme to a drawing snapshot without overwriting saved custom colors.
-    public func forDisplay(systemDark: Bool) -> Self {
+    public static let backgroundOpacityRange = 0.0...1.0
+
+    public func chatOpacity(dark: Bool, reduceTransparency: Bool = false) -> Double {
+        if reduceTransparency { return 1 }
+        let fallback = chatFrostedGlass ? 0.35 : (dark ? 0.94 : 0.98)
+        return chatBackgroundOpacity.map { Self.clamp($0, to: Self.backgroundOpacityRange, fallback: fallback) } ?? fallback
+    }
+
+    /// Apply appearance to a drawing snapshot without overwriting the saved colors or opacity.
+    public func forDisplay(systemDark: Bool, reduceTransparency: Bool = false) -> Self {
         var copy = normalized
-        guard !copy.customBubbleColors else { return copy }
-        let dark = theme == .dark || (theme == .system && systemDark)
-        if dark {
-            copy.bezelColor = Self().bezelColor
-            copy.textColor = Self().textColor
-        } else {
-            copy.bezelColor = BubbleColor(0.99, 0.99, 0.99, 0.96)
-            copy.textColor = BubbleColor(0.09, 0.09, 0.09)
+        if !copy.customBubbleColors {
+            let dark = theme == .dark || (theme == .system && systemDark)
+            copy.bezelColor = dark ? Self().bezelColor : BubbleColor(0.99, 0.99, 0.99, 0.96)
+            copy.textColor = dark ? Self().textColor : BubbleColor(0.09, 0.09, 0.09)
         }
+        let fallback = copy.bubbleFrostedGlass && !copy.customBubbleColors ? 0.35 : copy.bezelColor.alpha
+        copy.bezelColor.alpha = reduceTransparency ? 1 : (copy.bubbleBackgroundOpacity ?? fallback)
+        copy.bubbleFrostedGlass = copy.bubbleFrostedGlass && !reduceTransparency && copy.bezelColor.alpha < 1
         return copy
     }
 
@@ -85,6 +100,8 @@ public struct BubbleOptions: Codable, Equatable {
         copy.letterSpacing = Self.clamp(letterSpacing, to: Self.letterSpacingRange, fallback: 0)
         copy.lineSpacing = Self.clamp(lineSpacing, to: Self.lineSpacingRange, fallback: 0)
         copy.maxTextWidth = maxTextWidth.map { Self.clamp($0, to: Self.textWidthRange, fallback: Self.defaultCustomTextWidth) }
+        copy.chatBackgroundOpacity = chatBackgroundOpacity.flatMap { $0.isFinite ? Self.clamp($0, to: Self.backgroundOpacityRange, fallback: 1) : nil }
+        copy.bubbleBackgroundOpacity = bubbleBackgroundOpacity.flatMap { $0.isFinite ? Self.clamp($0, to: Self.backgroundOpacityRange, fallback: 1) : nil }
         copy.bezelColor = bezelColor.normalized; copy.textColor = textColor.normalized
         return copy
     }

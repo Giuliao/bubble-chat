@@ -21,8 +21,14 @@ final class BubblePreferences: ObservableObject {
     }
 }
 
+private final class CaptionSurface: NSView {
+    override var isFlipped: Bool { true }
+}
+
 private final class CaptionPanel: NSPanel {
     let stack = CaptionStack(frame: .zero)
+    private let surface = CaptionSurface(frame: .zero)
+    private var glassViews: [FrostedBackdrop] = []
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
     init() {
@@ -30,7 +36,31 @@ private final class CaptionPanel: NSPanel {
         isOpaque = false; backgroundColor = .clear; hasShadow = false; hidesOnDeactivate = false
         isReleasedWhenClosed = false; ignoresMouseEvents = true; level = .statusBar
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]; animationBehavior = .none
-        contentView = stack
+        contentView = surface
+        stack.autoresizingMask = [.width, .height]
+        stack.frame = surface.bounds
+        stack.wantsLayer = true // Clearing the drawing surface must not clear the glass behind it.
+        surface.addSubview(stack)
+    }
+
+    func updateGlass(enabled: Bool) {
+        let rows = enabled ? stack.backdrops : []
+        while glassViews.count < rows.count {
+            let glass = FrostedBackdrop()
+            surface.addSubview(glass, positioned: .below, relativeTo: stack)
+            glassViews.append(glass)
+        }
+        for (index, glass) in glassViews.enumerated() {
+            guard index < rows.count else {
+                if !glass.isHidden { glass.isHidden = true }
+                continue
+            }
+            let row = rows[index]
+            if glass.frame != row.frame { glass.frame = row.frame }
+            glass.roundCorners(row.radius)
+            if glass.alphaValue != row.opacity { glass.alphaValue = row.opacity }
+            if glass.isHidden { glass.isHidden = false }
+        }
     }
 }
 
@@ -60,6 +90,10 @@ final class BubblePresenter {
         }.store(in: &tokens)
         prefs.$value.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.draw() } }.store(in: &tokens)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification).sink { [weak self] _ in self?.draw() }.store(in: &tokens)
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in
+                if let self, self.panel.isVisible { self.draw() }
+            }.store(in: &tokens)
     }
     private var noScreenReported = Set<UUID>()
     func showMonitorAlert(_ text: String, trace: String? = nil) {
@@ -94,7 +128,9 @@ final class BubblePresenter {
                 noScreenReported.remove(id)
             }
         }
-        guard feed.hasWork else { timer?.invalidate(); timer = nil; panel.orderOut(nil); return }
+        guard feed.hasWork else {
+            timer?.invalidate(); timer = nil; panel.updateGlass(enabled: false); panel.orderOut(nil); return
+        }
         guard let area = NSScreen.screens.first?.visibleFrame else {
             for (id, trace) in traced where noScreenReported.insert(id).inserted {
                 log.note("bubble id=\(trace) no_screen")
@@ -105,8 +141,10 @@ final class BubblePresenter {
         // When following macOS, resolve from the native panel on each active frame.
         // Hidden bubbles start no additional timer, and the next bubble uses the current appearance.
         let dark = panel.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        let frame = panel.stack.update(items: feed.visible, screen: area, options: opt.forDisplay(systemDark: dark))
+        let display = opt.forDisplay(systemDark: dark, reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
+        let frame = panel.stack.update(items: feed.visible, screen: area, options: display)
         if panel.frame != frame { panel.setFrame(frame, display: false, animate: false) }
+        panel.updateGlass(enabled: display.bubbleFrostedGlass)
         if !panel.isVisible { panel.orderFrontRegardless() }
         if panel.isVisible && !traced.isEmpty {
             for item in feed.visible {

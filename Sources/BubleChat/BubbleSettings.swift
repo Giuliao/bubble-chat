@@ -36,6 +36,10 @@ struct BubbleSettings: View {
                     .help("关闭时气泡跟随应用主题，已选的颜色会保留。")
                 if prefs.value.customBubbleColors {
                     HStack { ColorPicker("背景色", selection: color(\.bezelColor), supportsOpacity: true); Spacer(); ColorPicker("文字颜色", selection: color(\.textColor), supportsOpacity: true) }
+                    if prefs.value.bubbleBackgroundOpacity != nil {
+                        Text("「外观」里指定的气泡背景不透明度优先；点「默认」可恢复这里选的透明度。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 } else {
                     Text("气泡颜色跟随应用主题。").font(.caption).foregroundStyle(.secondary)
                 }
