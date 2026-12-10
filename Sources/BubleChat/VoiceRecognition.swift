@@ -3,7 +3,7 @@ import Foundation
 import Speech
 import ChatCore
 
-// Owned by a single audio tap. Only the throttled scalar level leaves this callback.
+// Owned by a single audio tap. Only throttled level samples and their capture times update the HUD.
 private final class TapMeter {
     private var nextSample = 0.0
     func measure(_ buffer: AVAudioPCMBuffer) -> Double? {
@@ -66,8 +66,19 @@ private final class TapMeter {
 
     private var recognizer: SFSpeechRecognizer?
 
-    func start(locale: Locale, level: @escaping (Double) -> Void, partial: @escaping (String) -> Void,
-               diagnostic: @escaping (String, Int) -> Void, completion: @escaping (Result<String, Failure>) -> Void) throws {
+    struct Snapshot {
+        let text: String
+        let segments: [VoiceDraft.Segment]
+        init(_ transcription: SFTranscription) {
+            text = transcription.formattedString
+            segments = transcription.segments.map {
+                VoiceDraft.Segment(offset: $0.substringRange.location, start: $0.timestamp, duration: $0.duration)
+            }
+        }
+    }
+
+    func start(locale: Locale, level: @escaping (Double, TimeInterval) -> Void, partial: @escaping (Snapshot) -> Void,
+               diagnostic: @escaping (String, Int) -> Void, completion: @escaping (Result<Snapshot, Failure>) -> Void) throws {
         cancel()
         guard Self.authorized else { throw Failure.permission }
         guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.supportsOnDeviceRecognition else { throw Failure.unsupported }
@@ -82,26 +93,28 @@ private final class TapMeter {
         self.engine = engine; self.request = request; self.recognizer = recognizer
         let meter = TapMeter(), token = self.token
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            request.append(buffer)
             if let value = meter.measure(buffer) {
+                let sampledAt = ProcessInfo.processInfo.systemUptime
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.token == token, self.engine != nil else { return }
-                    level(value)
+                    level(value, sampledAt)
                 }
             }
+            request.append(buffer)
         }
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            let outcome: Result<String, Failure>
+            let outcome: Result<Snapshot, Failure>
             let failure = error.map { $0 as NSError }
-            if let result, result.isFinal { outcome = .success(result.bestTranscription.formattedString) }
+            if let result, result.isFinal { outcome = .success(Snapshot(result.bestTranscription)) }
             else if let failure {
                 let issue = LocalSpeechIssue(error: failure)
                 outcome = .failure(issue == .dictationDisabled ? .dictationDisabled : .recognition)
             } else {
-                if let text = result?.bestTranscription.formattedString {
+                if let result {
+                    let snapshot = Snapshot(result.bestTranscription)
                     DispatchQueue.main.async { [weak self] in
                         guard let self, self.token == token else { return }
-                        partial(text)
+                        partial(snapshot)
                     }
                 }
                 return

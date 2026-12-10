@@ -18,6 +18,19 @@ struct VoiceDraftTests {
         #expect(draft.bubbles == ["先记一条", "再记一条", "还有下一句"])
     }
 
+    @Test func aShortSuffixOnlyHypothesisAfterPauseKeepsEarlierBubble() {
+        var draft = VoiceDraft()
+        draft.observe(level: 0.4, at: 1)
+        draft.replace(with: "先把第一件事情记下来")
+        draft.observe(level: 0.4, at: 3)
+        draft.replace(with: "好")
+        #expect(draft.bubbles == ["先把第一件事情记下来", "好"])
+        draft.replace(with: "好的")
+        #expect(draft.bubbles == ["先把第一件事情记下来", "好的"])
+        draft.replace(with: "先把第一件事情记下来。好的，继续。", final: true)
+        #expect(draft.bubbles == ["先把第一件事情记下来", "好的，继续。"])
+    }
+
     @Test func aPunctuationCorrectionDoesNotStartAnEmptyOrMisalignedBubble() {
         var draft = VoiceDraft()
         draft.observe(level: 0.5, at: 1)
@@ -27,6 +40,60 @@ struct VoiceDraftTests {
         #expect(draft.bubbles == ["你好，世界。"])
         draft.replace(with: "你好，世界。再见")
         #expect(draft.bubbles == ["你好，世界。", "再见"])
+    }
+
+    @Test func audioTimingsSplitEvenWhenBackgroundNoiseMasksThePause() {
+        var draft = VoiceDraft()
+        draft.observe(level: 0.5, at: 1)
+        draft.replace(with: "前一句")
+        for tick in 2...20 { draft.observe(level: 0.2, at: 1 + Double(tick) * 0.1) }
+        let first = "前一句。 ", second = "再说两句。"
+        let segments: [VoiceDraft.Segment] = [
+            .init(offset: 0, start: 0.1, duration: 0.4),
+            .init(offset: first.utf16.count, start: 1.8, duration: 0.4)
+        ]
+        draft.replace(with: first + second, segments: segments)
+        #expect(draft.bubbles == ["前一句。", second])
+        draft.replace(with: "前句啊。 " + second + "好。", segments: segments, final: true)
+        #expect(draft.bubbles == ["前一句。", second + "好。"])
+    }
+
+    @Test func suffixAndCumulativeSnapshotsDoNotDuplicateSeveralFrozenBubbles() {
+        var draft = VoiceDraft()
+        draft.observe(level: 0.4, at: 1)
+        draft.replace(with: "第一句很长")
+        draft.observe(level: 0.4, at: 3)
+        draft.replace(with: "第二句")
+        draft.observe(level: 0.4, at: 5)
+        draft.replace(with: "第三句")
+        draft.replace(with: "第二句。第三句继续。")
+        draft.replace(with: "第一句很长。第二句。第三句继续。")
+        draft.replace(with: "")
+        #expect(draft.bubbles == ["第一句很长", "第二句", "第三句继续。"])
+    }
+
+    @Test func timingKeepsRepeatedPhrasesInSeparateBubblesWithUTF16Offsets() {
+        var draft = VoiceDraft()
+        let first = "收到👋。 "
+        draft.replace(with: "收到👋")
+        let segments: [VoiceDraft.Segment] = [
+            .init(offset: 0, start: 0.1, duration: 0.4),
+            .init(offset: first.utf16.count, start: 2, duration: 0.4)
+        ]
+        draft.replace(with: first + "收到👋", segments: segments)
+        draft.replace(with: first + "收到👋！", segments: segments, final: true)
+        #expect(draft.bubbles == ["收到👋。", "收到👋！"])
+    }
+
+    @Test func stalePartialDuringPauseCannotEraseAnExistingPhrase() {
+        var draft = VoiceDraft()
+        draft.observe(level: 0.4, at: 1)
+        draft.replace(with: "前段已经说完")
+        draft.observe(level: 0.4, at: 3)
+        draft.replace(with: "前段")
+        #expect(draft.bubbles == ["前段已经说完"])
+        draft.replace(with: "继续")
+        #expect(draft.bubbles == ["前段已经说完", "继续"])
     }
 
     @Test func shorterPausesStayInOneBubbleAndRevisionsReplaceText() {

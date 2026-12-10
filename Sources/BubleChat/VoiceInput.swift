@@ -183,13 +183,13 @@ import SwiftUI
     }
     private func startRecording() {
         do {
-            try recognition.start(locale: Locale(identifier: options.language.rawValue), level: { [weak self] value in
+            try recognition.start(locale: Locale(identifier: options.language.rawValue), level: { [weak self] value, sampledAt in
                 guard let self, self.turn.phase == .recording else { return }
-                self.draft.observe(level: value, at: ProcessInfo.processInfo.systemUptime)
+                self.draft.observe(level: value, at: sampledAt)
                 self.hud.updateLevel(value)
-            }, partial: { [weak self] text in
+            }, partial: { [weak self] snapshot in
                 guard let self, self.turn.phase == .recording || self.turn.phase == .processing else { return }
-                self.draft.replace(with: text)
+                self.draft.replace(with: snapshot.text, segments: snapshot.segments)
                 self.hud.updateTranscript(self.draft.bubbles)
             }, diagnostic: { [log] domain, code in
                 log.note("voice speech_error domain=\(domain) code=\(code)")
@@ -210,12 +210,12 @@ import SwiftUI
         hud.setStage(turn.sendRequested ? "正在整理后发送…" : "正在转写…", hint: voiceKeyHint)
         after(8) { [weak self] in self?.failure(.timeout) }
     }
-    private func completed(_ result: Result<String, VoiceRecognition.Failure>) {
+    private func completed(_ result: Result<VoiceRecognition.Snapshot, VoiceRecognition.Failure>) {
         stopDeadline()
         switch result {
         case let .failure(error): failure(error)
-        case let .success(text):
-            switch turn.complete(text) {
+        case let .success(snapshot):
+            switch turn.complete(snapshot.text) {
             case .ignored: break
             case .empty:
                 abandon(); notice("没有识别到文字", "请再按一次录音快捷键。", symbol: "mic.slash")
@@ -225,7 +225,7 @@ import SwiftUI
                 log.note("voice draft_ready")
                 if turn.sendRequested { sendDraft() }
                 else {
-                    draft.replace(with: text)
+                    draft.replace(with: snapshot.text, segments: snapshot.segments, final: true)
                     hud.updateTranscript(draft.bubbles)
                     hud.setStage("待发送", hint: voiceKeyHint)
                     after(30) { [weak self] in self?.abandon() }
