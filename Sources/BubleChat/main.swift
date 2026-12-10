@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var preferencesWindow: NSWindow?
     private var diagnosticsWindow: NSWindow?
     private var sessionProbe: AnyCancellable?
+    private var themeSubscription: AnyCancellable?
 
     // This pasteboard belongs to the explicit OS Service invocation, not the general clipboard.
     @objc(reviewSelection:userData:error:)
@@ -71,6 +72,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         log.note("app started version=\(version) accessibility=\(trusted)")
         log.note("app accessibility_onboarding=\(onboarding.rawValue)")
         sessionProbe = session.$phase.removeDuplicates().sink { [log] phase in log.note("chat phase=\(phase)") }
+        themeSubscription = prefs.$value.map(\.theme).removeDuplicates().sink { theme in
+            switch theme {
+            case .system: NSApp.appearance = nil // inherit macOS, including automatic day/night changes
+            case .light: NSApp.appearance = NSAppearance(named: .aqua)
+            case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+            }
+        }
         NSApp.setActivationPolicy(.regular)
         // Finder uses CFBundleIconFile. Give the running Dock tile the actual artwork too,
         // rather than relying on the icon cached for a previous build of the same bundle.

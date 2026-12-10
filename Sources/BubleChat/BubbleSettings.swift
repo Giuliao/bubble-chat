@@ -32,7 +32,13 @@ struct BubbleSettings: View {
                     prefs.value.maxTextWidth = enabled ? BubbleOptions.defaultCustomTextWidth : nil
                 }))
                 adjustment("文本最大宽度", Binding(get: { prefs.value.maxTextWidth ?? BubbleOptions.defaultCustomTextWidth }, set: { prefs.value.maxTextWidth = $0 }), in: BubbleOptions.textWidthRange, step: 10, unit: "pt", automatic: prefs.value.maxTextWidth == nil).disabled(prefs.value.maxTextWidth == nil)
-                HStack { ColorPicker("背景色", selection: color(\.bezelColor), supportsOpacity: true); Spacer(); ColorPicker("文字颜色", selection: color(\.textColor), supportsOpacity: true) }
+                Toggle("自定义气泡配色", isOn: $prefs.value.customBubbleColors)
+                    .help("关闭时气泡跟随应用主题，已选的颜色会保留。")
+                if prefs.value.customBubbleColors {
+                    HStack { ColorPicker("背景色", selection: color(\.bezelColor), supportsOpacity: true); Spacer(); ColorPicker("文字颜色", selection: color(\.textColor), supportsOpacity: true) }
+                } else {
+                    Text("气泡颜色跟随应用主题。").font(.caption).foregroundStyle(.secondary)
+                }
             }
             case .placement:
             SettingsCard("位置与打字", symbol: "rectangle.3.group") {
@@ -46,7 +52,7 @@ struct BubbleSettings: View {
                 adjustment("停留时间", $prefs.value.seconds, in: 1...30, step: 1, unit: "秒").help("整段打完后停留多久")
                 adjustment("淡出时长", $prefs.value.fadeDuration, in: 0...2, step: 0.02, unit: "秒").help("从开始变淡到消失的时间")
             }
-            case .monitors, .companion, .connection: EmptyView()
+            case .theme, .monitors, .companion, .connection: EmptyView()
             }
             if let error = prefs.problem { Text(error).font(.caption).foregroundColor(.orange) }
         }

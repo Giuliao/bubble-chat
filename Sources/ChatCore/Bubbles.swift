@@ -15,7 +15,13 @@ public struct BubbleColor: Codable, Equatable {
     }
 }
 
+public enum AppTheme: String, Codable, CaseIterable {
+    case system, light, dark
+}
+
 public struct BubbleOptions: Codable, Equatable {
+    public var theme: AppTheme = .system
+    public var customBubbleColors = false
     public var anchor: BubbleAnchor = .topLeft
     public var flow: BubbleFlow = .downward
     public var seconds: Double = 6
@@ -38,6 +44,7 @@ public struct BubbleOptions: Codable, Equatable {
     public init() {}
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        theme = (try c.decodeIfPresent(String.self, forKey: .theme)).flatMap(AppTheme.init(rawValue:)) ?? .system
         anchor = try c.decodeIfPresent(BubbleAnchor.self, forKey: .anchor) ?? anchor
         flow = try c.decodeIfPresent(BubbleFlow.self, forKey: .flow) ?? flow
         seconds = try c.decodeIfPresent(Double.self, forKey: .seconds) ?? seconds
@@ -50,7 +57,26 @@ public struct BubbleOptions: Codable, Equatable {
         fadeDuration = try c.decodeIfPresent(Double.self, forKey: .fadeDuration) ?? fadeDuration
         bezelColor = try c.decodeIfPresent(BubbleColor.self, forKey: .bezelColor) ?? bezelColor
         textColor = try c.decodeIfPresent(BubbleColor.self, forKey: .textColor) ?? textColor
+        // Older versions always wrote both colors, even when the user never changed them.
+        customBubbleColors = try c.decodeIfPresent(Bool.self, forKey: .customBubbleColors)
+            ?? (bezelColor != Self().bezelColor || textColor != Self().textColor)
     }
+
+    /// Apply the theme to a drawing snapshot without overwriting saved custom colors.
+    public func forDisplay(systemDark: Bool) -> Self {
+        var copy = normalized
+        guard !copy.customBubbleColors else { return copy }
+        let dark = theme == .dark || (theme == .system && systemDark)
+        if dark {
+            copy.bezelColor = Self().bezelColor
+            copy.textColor = Self().textColor
+        } else {
+            copy.bezelColor = BubbleColor(0.99, 0.99, 0.99, 0.96)
+            copy.textColor = BubbleColor(0.09, 0.09, 0.09)
+        }
+        return copy
+    }
+
     public var normalized: Self {
         var copy = self
         copy.seconds = min(30, max(1, seconds)); copy.fontSize = min(36, max(16, fontSize))

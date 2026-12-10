@@ -102,7 +102,10 @@ final class BubblePresenter {
             panel.orderOut(nil); return
         }
         guard !feed.visible.isEmpty else { panel.orderOut(nil); return }
-        let frame = panel.stack.update(items: feed.visible, screen: area, options: opt)
+        // When following macOS, resolve from the native panel on each active frame.
+        // Hidden bubbles start no additional timer, and the next bubble uses the current appearance.
+        let dark = panel.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let frame = panel.stack.update(items: feed.visible, screen: area, options: opt.forDisplay(systemDark: dark))
         if panel.frame != frame { panel.setFrame(frame, display: false, animate: false) }
         if !panel.isVisible { panel.orderFrontRegardless() }
         if panel.isVisible && !traced.isEmpty {

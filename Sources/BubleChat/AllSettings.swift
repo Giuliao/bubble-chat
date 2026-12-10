@@ -54,15 +54,15 @@ struct SettingsCard<Content: View>: View {
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case appearance = "文字与颜色", placement = "位置与打字", timing = "显示时间", monitors = "主动提醒", companion = "随口聊", connection = "pi 连接"
+    case theme = "外观", appearance = "文字与颜色", placement = "位置与打字", timing = "显示时间", monitors = "主动提醒", companion = "随口聊", connection = "pi 连接"
     var id: Self { self }
     var isBubble: Bool { self == .appearance || self == .placement || self == .timing }
     var icon: String {
-        switch self { case .appearance: return "textformat"; case .placement: return "rectangle.3.group"; case .timing: return "timer"; case .monitors: return "bell.badge"; case .companion: return "sparkles"; case .connection: return "terminal" }
+        switch self { case .theme: return "circle.lefthalf.filled"; case .appearance: return "textformat"; case .placement: return "rectangle.3.group"; case .timing: return "timer"; case .monitors: return "bell.badge"; case .companion: return "sparkles"; case .connection: return "terminal" }
     }
 }
 
-private final class PreferencesNavigation: ObservableObject { @Published var page: SettingsPage? = .appearance }
+private final class PreferencesNavigation: ObservableObject { @Published var page: SettingsPage? = .theme }
 
 struct AllSettings: View {
     @StateObject private var navigation = PreferencesNavigation()
@@ -75,19 +75,23 @@ struct AllSettings: View {
     var body: some View {
         HStack(spacing: 0) {
             List(selection: Binding(get: { navigation.page }, set: { if let page = $0 { navigation.page = page } })) {
+                Section("通用") {
+                    Label(SettingsPage.theme.rawValue, systemImage: SettingsPage.theme.icon).tag(SettingsPage.theme)
+                }
                 Section("桌面气泡") {
                     ForEach(SettingsPage.allCases.filter(\.isBubble)) { page in Label(page.rawValue, systemImage: page.icon).tag(page) }
                 }
                 Section("服务") {
-                    ForEach(SettingsPage.allCases.filter { !$0.isBubble }) { page in Label(page.rawValue, systemImage: page.icon).tag(page) }
+                    ForEach(SettingsPage.allCases.filter { !$0.isBubble && $0 != .theme }) { page in Label(page.rawValue, systemImage: page.icon).tag(page) }
                 }
             }.listStyle(.sidebar).accessibilityLabel("设置分类").frame(width: 174)
             Divider()
             VStack(spacing: 0) {
                 ScrollView(.vertical) {
-                    let page = navigation.page ?? .appearance
+                    let page = navigation.page ?? .theme
                     Group {
                         switch page {
+                        case .theme: themeSection
                         case .appearance, .placement, .timing: BubbleSettings(page: page, prefs: prefs)
                         case .monitors: MonitorSettings(monitor: monitor, draft: coordinates)
                         case .companion: CompanionSettings(companion: companion)
@@ -99,10 +103,25 @@ struct AllSettings: View {
                 HStack {
                     Button("打开配置目录", action: openFolder)
                     Button("诊断日志", action: openDiagnostics); Spacer()
-                    if (navigation.page ?? .appearance).isBubble { Button("预览冒泡", action: preview).buttonStyle(.borderedProminent) }
+                    let page = navigation.page ?? .theme
+                    if page == .theme || page.isBubble { Button("预览冒泡", action: preview).buttonStyle(.borderedProminent) }
                 }.padding(12)
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }.frame(minWidth: 640, minHeight: 360)
+    }
+    private var themeSection: some View {
+        SettingsCard("应用主题", symbol: SettingsPage.theme.icon) {
+            Picker("应用主题", selection: $prefs.value.theme) {
+                Text("跟随系统").tag(AppTheme.system)
+                Text("浅色").tag(AppTheme.light)
+                Text("深色").tag(AppTheme.dark)
+            }.pickerStyle(.segmented)
+            Text("跟随系统时，macOS 切换浅色或深色，应用也会同步切换。")
+                .font(.caption).foregroundStyle(.secondary)
+            Text(prefs.value.customBubbleColors ? "气泡正在使用自定义配色，可在「文字与颜色」恢复跟随主题。" : "聊天、设置和桌面气泡会同步换色。")
+                .font(.caption).foregroundStyle(.secondary)
+            if let problem = prefs.problem { Text(problem).font(.caption).foregroundStyle(.orange) }
+        }
     }
     private var piSection: some View {
         SettingsCard("pi 连接", symbol: "terminal") {

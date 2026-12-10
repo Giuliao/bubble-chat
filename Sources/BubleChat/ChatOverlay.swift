@@ -2,8 +2,6 @@ import AppKit
 import SwiftUI
 import ChatCore
 
-private let mint = Color(red: 0.55, green: 0.91, blue: 0.78)
-
 // Native window dragging, scoped to the title strip; no event monitors or global shortcuts.
 private struct DragStrip: NSViewRepresentable {
     final class Handle: NSView { override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) } }
@@ -22,6 +20,12 @@ struct ChatOverlay: View {
     @ObservedObject var activity: ActivityHistory
     let settings: () -> Void
     let close: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    private var mint: Color {
+        scheme == .dark ? Color(red: 0.55, green: 0.91, blue: 0.78) : Color(red: 0.02, green: 0.39, blue: 0.30)
+    }
+    private var panelColor: Color { scheme == .dark ? Color(white: 0.075) : Color(white: 0.99) }
+    private var warning: Color { scheme == .dark ? .orange : Color(red: 0.55, green: 0.25, blue: 0.00) }
     @StateObject private var composer = Composer()
     @FocusState private var editing: Bool
     private var status: String {
@@ -42,7 +46,7 @@ struct ChatOverlay: View {
                     Button(action: close) { Image(systemName: "xmark") }.help("关闭聊天窗口 (⌘W)").accessibilityLabel("关闭聊天窗口")
                 }.buttonStyle(.plain)
             }.padding(.horizontal, 16).frame(height: 44)
-            Divider().overlay(Color.white.opacity(0.10))
+            Divider()
             Picker("消息类型", selection: $composer.showingActivity) {
                 Text("聊天").tag(false)
                 Text("主动消息\(activity.messages.isEmpty ? "" : " · \(activity.messages.count)")").tag(true)
@@ -53,9 +57,9 @@ struct ChatOverlay: View {
                 conversationPage
             }
         }
-        .foregroundStyle(.white).preferredColorScheme(.dark)
-        .background(Color(red: 0.065, green: 0.082, blue: 0.09).opacity(0.93), in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.16), lineWidth: 1))
+        .foregroundStyle(.primary)
+        .background(panelColor.opacity(scheme == .dark ? 0.94 : 0.98), in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.primary.opacity(0.13), lineWidth: 1))
     }
 
     @ViewBuilder private var conversationPage: some View {
@@ -77,7 +81,7 @@ struct ChatOverlay: View {
                                     }
                                     Text(verbatim: line.text).font(.system(size: 14)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                                 }.padding(.horizontal, 12).padding(.vertical, 9)
-                                .background(Color.white.opacity(line.role == "user" ? 0.07 : 0.035), in: RoundedRectangle(cornerRadius: 12))
+                                .background(Color.primary.opacity(line.role == "user" ? 0.08 : 0.04), in: RoundedRectangle(cornerRadius: 12))
                                 .frame(maxWidth: .infinity, alignment: line.role == "user" ? .trailing : .leading)
                             }
                             Color.clear.frame(height: 1).id("bottom")
@@ -86,7 +90,7 @@ struct ChatOverlay: View {
                 }
             }
             if let message = chat.notice {
-                Text(verbatim: message).font(.caption).foregroundColor(.orange).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 4)
+                Text(verbatim: message).font(.caption).foregroundColor(warning).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 4)
             }
             if let message = composer.replyingTo {
                 HStack {
@@ -107,7 +111,7 @@ struct ChatOverlay: View {
                     Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }.disabled(!canSend).foregroundColor(canSend ? mint : .secondary).help("发送").accessibilityLabel("发送")
                 }
             }.buttonStyle(.plain).padding(.horizontal, 12).frame(height: 42)
-            .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 12)).padding(10)
+            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12)).padding(10)
             .onAppear { editing = true }
     }
 
@@ -138,13 +142,13 @@ struct ChatOverlay: View {
                                 }.font(.caption2)
                                 Text(verbatim: message.text).font(.system(size: 14)).textSelection(.enabled)
                             }.frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(10).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+                                .padding(10).background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
                         }
                     }.padding(12)
                 }.accessibilityLabel("主动消息记录")
             }
             if let problem = activity.problem {
-                Text(problem).font(.caption).foregroundColor(.orange).padding(8)
+                Text(problem).font(.caption).foregroundColor(warning).padding(8)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }

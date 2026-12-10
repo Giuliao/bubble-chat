@@ -11,12 +11,43 @@ struct BubbleAdjustmentTests {
     }
     @Test func customRGBAAndTimingsPersistAndClamp() throws {
         var v = BubbleOptions(); v.paragraphDelay = 3.4; v.fadeDuration = 1.22
+        v.customBubbleColors = true
+        v.theme = .dark
         v.bezelColor = BubbleColor(0.2, 0.6, 0.8, 0.42); v.textColor = BubbleColor(1, 0.4, 0.7, 0.75)
         let decoded = try JSONDecoder().decode(BubbleOptions.self, from: JSONEncoder().encode(v)); #expect(decoded.normalized == v)
         #expect(v.effectiveFadeDuration(reduceMotion: false) == 1.22 && v.effectiveFadeDuration(reduceMotion: true) == 0)
         v.fadeDuration = -0.2; v.paragraphDelay = 60; v.textColor = BubbleColor(4, -1, 0.1, 5)
         #expect(v.normalized.fadeDuration == 0 && v.normalized.paragraphDelay == 5)
         #expect(v.normalized.textColor == BubbleColor(1, 0, 0.1, 1))
+    }
+    @Test func appThemeUsesTheSystemOnlyInAutomaticMode() {
+        var options = BubbleOptions()
+        let light = options.forDisplay(systemDark: false)
+        let dark = options.forDisplay(systemDark: true)
+        #expect(light.bezelColor.red > light.textColor.red)
+        #expect(dark.bezelColor.red < dark.textColor.red)
+        options.theme = .light
+        #expect(options.forDisplay(systemDark: true).bezelColor == light.bezelColor)
+        options.theme = .dark
+        #expect(options.forDisplay(systemDark: false).textColor == dark.textColor)
+    }
+    @Test func legacyCustomColorsSurviveAndCanBeOverriddenWithoutLosingThem() throws {
+        let json = #"{"theme":"unknown","textColor":{"red":0.1,"green":0.7,"blue":0.4,"alpha":1},"seconds":12}"#
+        var options = try JSONDecoder().decode(BubbleOptions.self, from: Data(json.utf8))
+        let original = options.textColor
+        #expect(options.theme == .system && options.customBubbleColors && options.seconds == 12)
+        #expect(options.forDisplay(systemDark: false).textColor == original)
+        #expect(options.forDisplay(systemDark: true).textColor == original)
+        options.customBubbleColors = false
+        let saved = try JSONDecoder().decode(BubbleOptions.self, from: JSONEncoder().encode(options))
+        #expect(!saved.customBubbleColors && saved.textColor == original)
+        #expect(saved.forDisplay(systemDark: true).textColor != original)
+    }
+    @Test func oldDefaultColorsStartFollowingTheTheme() throws {
+        let json = #"{"bezelColor":{"red":0,"green":0,"blue":0,"alpha":0.84},"textColor":{"red":1,"green":1,"blue":1,"alpha":1}}"#
+        let options = try JSONDecoder().decode(BubbleOptions.self, from: Data(json.utf8))
+        #expect(options.theme == .system && !options.customBubbleColors)
+        #expect(options.forDisplay(systemDark: false).bezelColor != options.bezelColor)
     }
     @Test func delayStartsAfterTypingAndSurvivesLingerExpiry() {
         var f = BubbleFeed(); f.update(UUID(), text: "甲乙丙\n\n丁", final: true, now: 0)
