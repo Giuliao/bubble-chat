@@ -122,7 +122,8 @@ struct IntegrationTests {
         var voice = VoiceTurn(), voicePackets: [String] = []
         let voiceSub = chat.liveOutput.sink { if $0.final { voicePackets.append($0.text) } }; defer { voiceSub.cancel() }
         let previousCount = chat.lines.count
-        #expect(voice.pressRecord() && voice.startRecording() && voice.releaseRecord())
+        let start = voice.toggleRecording(), stop = voice.toggleRecording()
+        #expect(start == .start && stop == .finish && voice.confirmedCandidate == nil)
         #expect(voice.complete(" 我想接着聊这个话题 ") == .ready("我想接着聊这个话题"))
         #expect(chat.lines.count == previousCount && voicePackets.isEmpty)
         let confirmed = try #require(voice.confirmedCandidate)

@@ -13,6 +13,7 @@ public struct VoiceFeedback {
     private var lastEmission: TimeInterval?
     private var serial = 0
     public static let lifetime: TimeInterval = 0.68
+    public static let capsuleSize = CGSize(width: 88, height: 26)
     public init() {}
 
     public static func normalizedLevel(rms: Double) -> Double {
@@ -39,6 +40,23 @@ public struct VoiceFeedback {
         // Leave clearance for an auto-hidden bottom Dock, whose height is not in visibleFrame.
         let gap: CGFloat = area.minY - screen.minY > 1 ? 12 : 72
         return CGRect(x: x.rounded(), y: min(area.maxY - size.height, area.minY + gap), width: size.width, height: size.height)
+    }
+}
+
+/// Only fixed categories and numeric codes are exposed; never forward system error messages.
+public enum LocalSpeechIssue: String {
+    case dictationDisabled, recognition
+
+    public init(error: NSError) {
+        var current: NSError? = error
+        for _ in 0..<5 {
+            guard let item = current else { break }
+            if item.domain == "kLSRErrorDomain" && item.code == 201 {
+                self = .dictationDisabled; return
+            }
+            current = item.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        self = .recognition
     }
 }
 

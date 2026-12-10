@@ -1,120 +1,140 @@
 import AppKit
 import SwiftUI
 import ChatCore
+import BubbleDesktop
 
 @MainActor final class VoiceHUD {
     private final class Panel: NSPanel {
         override var canBecomeKey: Bool { false }
         override var canBecomeMain: Bool { false }
     }
+    private let prefs: BubblePreferences
+    private let signal = VoiceMeterSignal()
+    private var recording = false
+    init(prefs: BubblePreferences) { self.prefs = prefs }
+
     private lazy var panel: Panel = {
         let window = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        window.isOpaque = false; window.backgroundColor = .clear; window.hasShadow = true
+        window.isOpaque = false; window.backgroundColor = .clear; window.hasShadow = false
         window.ignoresMouseEvents = true; window.hidesOnDeactivate = false; window.isReleasedWhenClosed = false
         window.level = .statusBar; window.animationBehavior = .none
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         return window
     }()
-    private var last: (title: String, detail: String, symbol: String)?
-    private var meter: VoiceIsland?
-    private var screen: NSScreen? {
-        let pointer = NSEvent.mouseLocation
-        return NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main
-    }
+    // NSScreen.main follows the key window; the first screen is the primary display.
+    private var screen: NSScreen? { NSScreen.screens.first }
 
     func showRecording() {
         guard let screen else { hide(); return }
-        let meter = VoiceIsland(frame: .zero)
-        meter.setAccessibilityElement(true)
-        meter.setAccessibilityLabel("正在听，松开即停止录音")
-        self.meter = meter; last = nil
-        let size = NSSize(width: 168, height: 37)
-        panel.contentView = meter
-        panel.setFrame(VoiceFeedback.dockFrame(content: size, screen: screen.frame, usable: screen.visibleFrame), display: true)
-        panel.orderFrontRegardless()
+        signal.feedback = VoiceFeedback(); signal.time = 0; recording = true
+        let size = VoiceFeedback.capsuleSize
+        let view = VoiceMeter(signal: signal).frame(width: size.width, height: size.height)
+            .accessibilityLabel("正在录音，再按一次录音快捷键停止")
+            .modifier(VoiceSurface(prefs: prefs, radius: size.height / 2))
+        present(NSHostingView(rootView: view), size: size, screen: screen)
     }
 
-    func updateLevel(_ level: Double) { meter?.update(level) }
+    func updateLevel(_ level: Double) {
+        guard recording else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        var feedback = signal.feedback
+        feedback.update(level: level, at: now)
+        signal.time = now; signal.feedback = feedback
+    }
 
     func show(_ title: String, _ detail: String, symbol: String) {
         guard let screen else { hide(); return }
-        meter = nil
-        if let last, last.title == title, last.detail == detail, last.symbol == symbol, panel.isVisible { return }
-        let width = min(430, max(1, screen.visibleFrame.width - 40))
-        let host = NSHostingView(rootView: VoiceCard(title: title, detail: detail, symbol: symbol).frame(width: width))
-        let size = NSSize(width: width, height: host.fittingSize.height)
-        let area = screen.visibleFrame
-        panel.contentView = host
-        panel.setFrame(VoiceFeedback.dockFrame(content: size, screen: screen.frame, usable: area), display: true)
+        recording = false
+        let width = min(title.hasPrefix("转写预览") ? 320 : 236, max(1, screen.visibleFrame.width - 40))
+        let view = VoiceCard(title: title, detail: detail, symbol: symbol).frame(width: width)
+            .modifier(VoiceSurface(prefs: prefs, radius: 12))
+        let host = NSHostingView(rootView: view)
+        present(host, size: NSSize(width: width, height: host.fittingSize.height), screen: screen)
+    }
+    private func present(_ view: NSView, size: CGSize, screen: NSScreen) {
+        panel.contentView = view
+        panel.setFrame(VoiceFeedback.dockFrame(content: size, screen: screen.frame, usable: screen.visibleFrame), display: true)
         panel.orderFrontRegardless()
-        last = (title, detail, symbol)
     }
     func hide() {
-        guard last != nil || meter != nil else { return }
-        panel.orderOut(nil); panel.contentView = nil; last = nil; meter = nil
+        recording = false
+        guard panel.contentView != nil else { return }
+        panel.orderOut(nil); panel.contentView = nil
     }
 }
 
-/// Draw only while the audio tap is producing level samples; no timer or screen capture.
-private final class VoiceIsland: NSView {
-    private var feedback = VoiceFeedback()
-    private var sampleTime: TimeInterval = 0
+private final class VoiceMeterSignal: ObservableObject {
+    @Published var feedback = VoiceFeedback()
+    var time: TimeInterval = 0
+}
 
-    func update(_ level: Double) {
-        sampleTime = ProcessInfo.processInfo.systemUptime
-        feedback.update(level: level, at: sampleTime)
-        needsDisplay = true
+private struct VoiceMeter: View {
+    @ObservedObject var signal: VoiceMeterSignal
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let accent = scheme == .dark ? Color(red: 0.52, green: 0.94, blue: 0.80) : Color(red: 0.04, green: 0.42, blue: 0.32)
+        let time = signal.time, feedback = signal.feedback
+        return HStack(spacing: 7) {
+            Image(systemName: "mic.fill").font(.system(size: 9, weight: .semibold)).foregroundStyle(accent)
+            Canvas { context, size in
+                let center = size.width / 2 - 4, mid = size.height / 2
+                for (index, weight) in [0.39, 0.72, 1.0, 0.78, 0.42].enumerated() {
+                    let motion = reduced ? 1 : 0.78 + 0.22 * sin(time * 13 + Double(index) * 1.2)
+                    let height = 2.5 + 12 * weight * feedback.level * motion
+                    let rect = CGRect(x: center - 10 + CGFloat(index) * 5, y: mid - height / 2, width: 2.2, height: height)
+                    context.fill(Path(roundedRect: rect, cornerRadius: 1.1), with: .color(accent))
+                }
+                guard !reduced else { return }
+                for p in feedback.particles {
+                    let progress = min(1, max(0, (time - p.born) / VoiceFeedback.lifetime))
+                    let diameter = 1.6 + p.strength * 2
+                    let rect = CGRect(x: center + 15 + CGFloat(p.lane % 3) * 2.5 - progress * 3,
+                                      y: mid + 4 - progress * 13, width: diameter, height: diameter)
+                    context.stroke(Path(ellipseIn: rect), with: .color(accent.opacity((1 - progress) * 0.85)), lineWidth: 0.75)
+                }
+            }.frame(width: 51, height: 20)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+}
 
-    override func draw(_ dirtyRect: NSRect) {
-        let capsule = bounds.insetBy(dx: 1, dy: 1)
-        NSColor(srgbRed: 0.055, green: 0.066, blue: 0.078, alpha: 1).setFill()
-        let shell = NSBezierPath(roundedRect: capsule, xRadius: capsule.height / 2, yRadius: capsule.height / 2)
-        shell.fill()
-        NSColor.white.withAlphaComponent(0.20).setStroke()
-        shell.lineWidth = 1; shell.stroke()
+private struct VoiceSurface: ViewModifier {
+    @ObservedObject var prefs: BubblePreferences
+    let radius: CGFloat
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduced
 
-        let mint = NSColor(srgbRed: 0.52, green: 0.94, blue: 0.80, alpha: 1)
-        let midY = bounds.midY
-        mint.setFill()
-        NSBezierPath(ovalIn: NSRect(x: 13, y: midY - 2.5, width: 5, height: 5)).fill()
-        let caption = NSAttributedString(string: "正在听", attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.white
-        ])
-        caption.draw(at: NSPoint(x: 24, y: midY - ceil(caption.size().height) / 2))
-
-        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let center = bounds.maxX - 51
-        for (index, weight) in [0.27, 0.52, 0.87, 1.0, 0.72, 0.48, 0.30].enumerated() {
-            let motion = reduced ? 1 : 0.76 + 0.24 * sin(sampleTime * 13 + Double(index) * 1.2)
-            let height = 3 + 17 * weight * feedback.level * motion
-            let x = center - 3 * 6 + CGFloat(index) * 6
-            mint.withAlphaComponent(0.66 + feedback.level * 0.34).setFill()
-            NSBezierPath(roundedRect: NSRect(x: x, y: midY - height / 2, width: 2.5, height: height), xRadius: 1.25, yRadius: 1.25).fill()
-        }
-        guard !reduced else { return }
-        for particle in feedback.particles {
-            let progress = min(1, max(0, (sampleTime - particle.born) / VoiceFeedback.lifetime))
-            let diameter = 2.2 + particle.strength * 2.1
-            let x = center + 23 + CGFloat(particle.lane % 3) * 3 - progress * 11
-            let y = midY - 9 + progress * 21 + CGFloat(particle.lane % 2) * 2
-            mint.withAlphaComponent((1 - progress) * 0.82).setStroke()
-            let ring = NSBezierPath(ovalIn: NSRect(x: x, y: y, width: diameter, height: diameter))
-            ring.lineWidth = 0.8; ring.stroke()
-        }
+    func body(content: Content) -> some View {
+        let display = prefs.value.forDisplay(systemDark: scheme == .dark, reduceTransparency: reduced)
+        let shape = RoundedRectangle(cornerRadius: radius)
+        return content.foregroundStyle(Color(nsColor: display.textColor.native))
+            .background {
+                ZStack {
+                    if display.bubbleFrostedGlass { VoiceGlass(radius: radius).accessibilityHidden(true) }
+                    shape.fill(Color(nsColor: display.bezelColor.native))
+                }.allowsHitTesting(false)
+            }
+            .overlay(shape.strokeBorder(Color(nsColor: display.textColor.native).opacity(0.19), lineWidth: 1).allowsHitTesting(false))
     }
+}
+
+private struct VoiceGlass: NSViewRepresentable {
+    let radius: CGFloat
+    func makeNSView(context: Context) -> FrostedBackdrop {
+        let glass = FrostedBackdrop(); glass.roundCorners(radius); return glass
+    }
+    func updateNSView(_ view: FrostedBackdrop, context: Context) { view.roundCorners(radius) }
 }
 
 private struct VoiceCard: View {
     let title, detail, symbol: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Label(title, systemImage: symbol).font(.headline)
-            Text(verbatim: detail).font(.callout).foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 13))
-        .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.secondary.opacity(0.3)))
+        VStack(alignment: .leading, spacing: 4) {
+            Label(title, systemImage: symbol).font(.system(size: 12, weight: .semibold))
+            if !detail.isEmpty {
+                Text(verbatim: detail).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 8)
     }
 }

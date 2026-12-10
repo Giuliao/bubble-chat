@@ -22,7 +22,7 @@ private final class TapMeter {
 }
 
 @MainActor final class VoiceRecognition {
-    enum Failure: String, Error { case permission, unsupported, unavailable, microphone, recognition }
+    enum Failure: String, Error { case permission, unsupported, unavailable, microphone, recognition, dictationDisabled, timeout }
     private var engine: AVAudioEngine?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -66,7 +66,7 @@ private final class TapMeter {
 
     private var recognizer: SFSpeechRecognizer?
 
-    func start(locale: Locale, level: @escaping (Double) -> Void, completion: @escaping (Result<String, Failure>) -> Void) throws {
+    func start(locale: Locale, level: @escaping (Double) -> Void, diagnostic: @escaping (String, Int) -> Void, completion: @escaping (Result<String, Failure>) -> Void) throws {
         cancel()
         guard Self.authorized else { throw Failure.permission }
         guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.supportsOnDeviceRecognition else { throw Failure.unsupported }
@@ -91,11 +91,19 @@ private final class TapMeter {
         }
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let outcome: Result<String, Failure>
+            let failure = error.map { $0 as NSError }
             if let result, result.isFinal { outcome = .success(result.bestTranscription.formattedString) }
-            else if error != nil { outcome = .failure(.recognition) }
-            else { return }
+            else if let failure {
+                let issue = LocalSpeechIssue(error: failure)
+                outcome = .failure(issue == .dictationDisabled ? .dictationDisabled : .recognition)
+            } else { return }
+            let detail = failure.map { error in
+                let knownDomains = ["kLSRErrorDomain", "kAFAssistantErrorDomain", "NSCocoaErrorDomain", "NSOSStatusErrorDomain"]
+                return (knownDomains.contains(error.domain) ? error.domain : "other", error.code)
+            }
             DispatchQueue.main.async {
                 guard let self, self.token == token else { return }
+                if case .failure = outcome, let detail { diagnostic(detail.0, detail.1) }
                 self.cancel(); completion(outcome)
             }
         }

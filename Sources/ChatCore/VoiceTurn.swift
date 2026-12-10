@@ -1,36 +1,20 @@
 import Foundation
 
-/// A voice draft can only leave this flow through a separate, successful confirmation.
+/// Key presses toggle recording. A separate confirmation is required to send a draft.
 public struct VoiceTurn {
-    public enum Phase: Equatable { case idle, arming, recording, processing, preview(String) }
+    public enum Phase: Equatable { case idle, recording, processing, preview(String) }
+    public enum RecordAction: Equatable { case start, finish, ignored }
     public enum Transcript: Equatable { case ignored, empty, tooLong, ready(String) }
     public static let maxCharacters = 360
     public private(set) var phase: Phase = .idle
-    public private(set) var held = false
-    public private(set) var mayConfirm = false
     public init() {}
 
-    public mutating func pressRecord() -> Bool {
-        guard !held else { return false }
-        held = true
+    public mutating func toggleRecording() -> RecordAction {
         switch phase {
-        case .idle, .preview: phase = .arming; mayConfirm = false; return true
-        default: return false
+        case .idle, .preview: phase = .recording; return .start
+        case .recording: _ = finishRecording(); return .finish
+        case .processing: return .ignored
         }
-    }
-    public mutating func startRecording() -> Bool {
-        guard held, phase == .arming else { return false }
-        phase = .recording; return true
-    }
-    @discardableResult public mutating func releaseRecord() -> Bool {
-        held = false
-        switch phase {
-        case .arming: phase = .idle
-        case .recording: return finishRecording()
-        case .preview: mayConfirm = true
-        default: break
-        }
-        return false
     }
     @discardableResult public mutating func finishRecording() -> Bool {
         guard phase == .recording else { return false }
@@ -41,13 +25,12 @@ public struct VoiceTurn {
         let draft = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !draft.isEmpty else { discard(); return .empty }
         guard draft.count <= Self.maxCharacters else { discard(); return .tooLong }
-        phase = .preview(draft); mayConfirm = !held
+        phase = .preview(draft)
         return .ready(draft)
     }
     public var confirmedCandidate: String? {
-        guard mayConfirm, !held, case let .preview(text) = phase else { return nil }
+        guard case let .preview(text) = phase else { return nil }
         return text
     }
-    public mutating func discard() { phase = .idle; mayConfirm = false }
-    public mutating func reset() { discard(); held = false }
+    public mutating func discard() { phase = .idle }
 }

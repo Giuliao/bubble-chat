@@ -23,7 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     lazy var prefs = BubblePreferences(root: session.root)
     lazy var bubbles = BubblePresenter(prefs: prefs, session: session, log: log)
     lazy var activity = ActivityHistory(root: session.root)
-    lazy var voice = VoiceInput(chat: session, log: log)
+    lazy var voice = VoiceInput(chat: session, log: log, prefs: prefs)
     lazy var monitors = MonitorCoordinator(root: session.root, log: log, show: { [weak self] in self?.deliver($0, from: .monitor, trace: $1) })
     lazy var companion = Companion(chat: session, log: log, show: { [weak self] in self?.deliver($0, from: .conversation, trace: $1) },
                                   preview: { [weak self] in self?.bubbles.showMonitorAlert($0, trace: $1) })
