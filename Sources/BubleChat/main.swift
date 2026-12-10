@@ -124,11 +124,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             button.sendAction(on: [.leftMouseDown, .rightMouseDown])
         }
         let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-        panel = ChatPanel(contentRect: NSRect(x: max(screen.minX, screen.maxX - 408), y: screen.minY + 22, width: 386, height: 280), styleMask: [.borderless], backing: .buffered, defer: false)
+        let minimum = ChatWindowSizing.minimum
+        panel = ChatPanel(contentRect: NSRect(x: max(screen.minX, screen.maxX - minimum.width - 22), y: screen.minY + 22, width: minimum.width, height: minimum.height), styleMask: [.borderless, .resizable], backing: .buffered, defer: false)
+        panel.contentMinSize = minimum
         panel.isFloatingPanel = true; panel.level = .floating; panel.hidesOnDeactivate = false
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.isReleasedWhenClosed = false
         panel.title = "Buble Chat"; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.contentView = NSHostingView(rootView: ChatOverlay(chat: session, activity: activity, prefs: prefs, settings: { [weak self] in self?.settings() }, close: { [weak self] in self?.panel.performClose(nil) }))
+        let chatHost = NSHostingView(rootView: ChatOverlay(chat: session, activity: activity, prefs: prefs, settings: { [weak self] in self?.settings() }, close: { [weak self] in self?.panel.performClose(nil) }))
+        chatHost.sizingOptions = [] // AppKit owns the resize limits, not the current SwiftUI page.
+        panel.contentView = chatHost
         // Do not activate or order the chat panel on screen during launch.
         session.connect(); monitors.start(); companion.start(); voice.start()
         NSApp.servicesProvider = self

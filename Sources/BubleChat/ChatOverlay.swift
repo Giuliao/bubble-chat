@@ -17,6 +17,28 @@ private struct DragStrip: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {}
 }
 
+// A dedicated handle keeps resizing separate from the title strip's move gesture.
+private struct ResizeGrip: NSViewRepresentable {
+    final class Handle: NSView {
+        private var origin: (pointer: CGPoint, frame: CGRect)?
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
+        override func mouseDown(with event: NSEvent) {
+            guard let window, event.clickCount == 1 else { return }
+            origin = (window.convertPoint(toScreen: event.locationInWindow), window.frame)
+        }
+        override func mouseDragged(with event: NSEvent) {
+            guard let window, let origin else { return }
+            let pointer = window.convertPoint(toScreen: event.locationInWindow)
+            let delta = CGPoint(x: pointer.x - origin.pointer.x, y: pointer.y - origin.pointer.y)
+            window.setFrame(ChatWindowSizing.bottomRightFrame(from: origin.frame, delta: delta), display: true)
+        }
+        override func mouseUp(with event: NSEvent) { origin = nil }
+    }
+    func makeNSView(context: Context) -> Handle { Handle() }
+    func updateNSView(_ view: Handle, context: Context) {}
+}
+
 final class Composer: ObservableObject {
     @Published var text = ""
     @Published var showingActivity = false
@@ -95,7 +117,15 @@ struct ChatOverlay: View {
                 RoundedRectangle(cornerRadius: 18).fill(panelColor.opacity(backgroundOpacity))
             }
         }
-        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.primary.opacity(0.13), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.primary.opacity(0.13), lineWidth: 1).allowsHitTesting(false))
+        .overlay(alignment: .bottomTrailing) {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 7, weight: .medium)).foregroundStyle(.secondary)
+                .frame(width: 14, height: 14)
+                .overlay(ResizeGrip().help("拖动以调整窗口大小"))
+                .padding(.trailing, 3).padding(.bottom, 3)
+                .accessibilityLabel("调整窗口大小")
+        }
         .onAppear { composer.useSession(chat.currentSessionFile) }
         .onChange(of: chat.currentSessionFile) { composer.useSession($0) }
     }

@@ -45,6 +45,15 @@ public struct SessionArchive: Sendable {
                 return SavedConversation(file: file, updatedAt: date)
             }.sorted { $0.updatedAt == $1.updatedAt ? $0.file.path < $1.file.path : $0.updatedAt > $1.updatedAt }
     }
+    /// Trash only the selected, non-active session. Never unlink in case Trash is unavailable.
+    func trash(_ conversation: SavedConversation, protecting current: URL?, move: (URL) throws -> Void = {
+        try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
+    }) throws {
+        guard let file = validFile(conversation.file) else { throw ChatFailure("会话文件已不存在或不可用。") }
+        guard file != current, file != savedActive() else { throw ChatFailure("请先切换到其他会话，再删除这条会话。") }
+        try move(file)
+    }
+
     public func preview(_ conversation: SavedConversation) throws -> [ChatLine] {
         guard let file = validFile(conversation.file) else { throw ChatFailure("会话文件不可用。") }
         let data = try Data(contentsOf: file, options: .mappedIfSafe)

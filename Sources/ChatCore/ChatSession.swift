@@ -117,6 +117,14 @@ public final class ChatSession: ObservableObject {
         do { try switchTo(conversation.file) }
         catch { notice = "无法切换会话：\(error.localizedDescription)" }
     }
+    public func canTrashHistory(_ conversation: SavedConversation) -> Bool {
+        (phase == .offline || canChangeSession) && conversation.file != currentSessionFile
+    }
+    public func trashHistory(_ conversation: SavedConversation) throws {
+        guard canTrashHistory(conversation) else { throw ChatFailure("不能删除当前或正在切换的会话。") }
+        try archive.trash(conversation, protecting: currentSessionFile)
+    }
+
     private func switchTo(_ file: URL) throws {
         guard let target = archive.validFile(file) else { throw ChatFailure("会话文件不可用。") }
         guard target != currentSessionFile else { return }

@@ -6,6 +6,7 @@ private final class HistoryState: ObservableObject {
     @Published var selected: SavedConversation?
     @Published var preview: [ChatLine] = []
     @Published var problem: String?
+    @Published var deletionProblem: String?
     @Published var loading = true
 }
 
@@ -74,12 +75,21 @@ struct ConversationHistory: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             HStack {
-                Text("预览不会改变当前聊天。") .font(.caption).foregroundStyle(.secondary)
+                Button(role: .destructive) { trashSelected() } label: {
+                    Label("移到废纸篓", systemImage: "trash")
+                }.disabled(selected.map { !chat.canTrashHistory($0) } ?? true)
+                    .help("仅删除选中的历史会话；当前会话需要先切走")
                 Spacer()
+                if selected?.file == chat.currentSessionFile, selected != nil {
+                    Text("当前会话需先切走才能删除").font(.caption).foregroundStyle(.secondary)
+                }
                 Button("继续此会话") {
                     if let selected { chat.resume(selected); dismiss() }
                 }.buttonStyle(.borderedProminent)
                     .disabled(!chat.canChangeSession || loading || problem != nil || selected == nil || selected?.file == chat.currentSessionFile)
+            }
+            if let deletionProblem = state.deletionProblem {
+                Text(deletionProblem).font(.caption).foregroundStyle(.orange)
             }
         }.padding(14).frame(width: 495, height: 345)
         .task {
@@ -102,6 +112,19 @@ struct ConversationHistory: View {
                 guard !Task.isCancelled, selected == selection else { return }
                 problem = "无法预览这个会话。"; loading = false
             }
+        }
+    }
+
+    private func trashSelected() {
+        guard let target = selected, chat.canTrashHistory(target) else { return }
+        state.deletionProblem = nil
+        do {
+            try chat.trashHistory(target)
+            state.conversations.removeAll { $0.file == target.file }
+            preview = []; problem = nil; loading = !conversations.isEmpty
+            selected = conversations.first { $0.file == chat.currentSessionFile } ?? conversations.first
+        } catch {
+            state.deletionProblem = "未能移到废纸篓：\(error.localizedDescription)"
         }
     }
 }
