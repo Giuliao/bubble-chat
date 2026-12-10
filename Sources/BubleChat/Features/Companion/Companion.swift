@@ -1,3 +1,4 @@
+import CompanionFeature
 import AppKit
 import Combine
 import SwiftUI
@@ -19,13 +20,13 @@ import ChatCore
         }
     }
     @Published private(set) var problem: String?
-    private let file: URL, advisor: MonitorAdvisor, chat: ChatSession, show: (String, String) -> Void, showPreview: (String, String) -> Void
+    private let file: URL, advisor: IsolatedPiRequester, chat: ChatSession, show: (String, String) -> Void, showPreview: (String, String) -> Void
     private let log: DiagnosticLog
     private let habitsFile: URL
     private var activity = CompanionActivity(), habits = CompanionHabits()
     private var habitsLoaded = false, habitsDirty = false, habitsWrite: DispatchWorkItem?
     private var contextRevision = UUID()
-    private lazy var diagnosticAdvisor = MonitorAdvisor(root: chat.root)
+    private lazy var diagnosticAdvisor = IsolatedPiRequester(root: chat.root)
     private let workspace = NSWorkspace.shared
     private var attempt: String?
     private var listeners = Set<AnyCancellable>(), pending: Task<Void, Never>?
@@ -44,7 +45,7 @@ import ChatCore
         self.chat = chat; self.log = log; self.show = show; self.showPreview = preview
         file = chat.root.appendingPathComponent("companion.json")
         habitsFile = chat.root.appendingPathComponent("companion-habits.json")
-        advisor = MonitorAdvisor(root: chat.root)
+        advisor = IsolatedPiRequester(root: chat.root)
         options = ((try? JSONDecoder().decode(CompanionOptions.self, from: Data(contentsOf: file))) ?? CompanionOptions()).normalized
     }
     func start() {

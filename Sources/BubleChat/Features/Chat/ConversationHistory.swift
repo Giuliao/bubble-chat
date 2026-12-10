@@ -62,7 +62,7 @@ struct ConversationHistory: View {
                             LazyVStack(alignment: .leading, spacing: 10) {
                                 ForEach(preview) { line in
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(line.source == .monitor ? "提醒" : line.source == .conversation ? "主动消息" : line.role == "user" ? "你" : "PI")
+                                        Text(line.source?.label ?? (line.role == "user" ? "你" : "PI"))
                                             .font(.caption2.bold()).foregroundStyle(.secondary)
                                         if let quote = line.quote { Text(verbatim: quote).font(.caption).foregroundStyle(.secondary) }
                                         Text(verbatim: line.text).font(.callout).textSelection(.enabled)

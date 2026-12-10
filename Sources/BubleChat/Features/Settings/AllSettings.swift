@@ -1,21 +1,6 @@
 import SwiftUI
 import ChatCore
 
-struct SettingsCard<Content: View>: View {
-    let title: String, symbol: String
-    @ViewBuilder let content: Content
-    init(_ title: String, symbol: String, @ViewBuilder content: () -> Content) { self.title = title; self.symbol = symbol; self.content = content() }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Label(title, systemImage: symbol).font(.headline).accessibilityAddTraits(.isHeader)
-            Divider()
-            content
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(13)
-        .background(.background, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.secondary.opacity(0.18)))
-    }
-}
-
 @MainActor final class ConnectionDraft: ObservableObject {
     @Published var path = ""
     @Published var model = ""
@@ -54,11 +39,11 @@ struct SettingsCard<Content: View>: View {
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case theme = "外观", voice = "语音输入", appearance = "文字与颜色", placement = "位置与打字", timing = "显示时间", monitors = "主动提醒", companion = "随口聊", connection = "pi 连接"
+    case theme = "外观", voice = "语音输入", appearance = "文字与颜色", placement = "位置与打字", timing = "显示时间", monitors = "主动提醒", companion = "随口聊", rss = "RSS 订阅", connection = "pi 连接"
     var id: Self { self }
     var isBubble: Bool { self == .appearance || self == .placement || self == .timing }
     var icon: String {
-        switch self { case .theme: return "circle.lefthalf.filled"; case .voice: return "mic"; case .appearance: return "textformat"; case .placement: return "rectangle.3.group"; case .timing: return "timer"; case .monitors: return "bell.badge"; case .companion: return "sparkles"; case .connection: return "terminal" }
+        switch self { case .theme: return "circle.lefthalf.filled"; case .voice: return "mic"; case .appearance: return "textformat"; case .placement: return "rectangle.3.group"; case .timing: return "timer"; case .monitors: return "bell.badge"; case .companion: return "sparkles"; case .rss: return "dot.radiowaves.left.and.right"; case .connection: return "terminal" }
     }
 }
 
@@ -73,6 +58,7 @@ struct AllSettings: View {
     let monitor: MonitorCoordinator
     let companion: Companion
     let voice: VoiceInput
+    let rssPage: () -> AnyView
     @ObservedObject var connection: ConnectionDraft
     let preview, openFolder, openDiagnostics: () -> Void
     var body: some View {
@@ -100,6 +86,7 @@ struct AllSettings: View {
                         case .appearance, .placement, .timing: BubbleSettings(page: page, prefs: prefs)
                         case .monitors: MonitorSettings(monitor: monitor, draft: coordinates)
                         case .companion: CompanionSettings(companion: companion)
+                        case .rss: rssPage()
                         case .connection: piSection
                         }
                     }.frame(maxWidth: .infinity, alignment: .topLeading).padding(18)

@@ -1,3 +1,4 @@
+import VoiceFeature
 import AppKit
 import SwiftUI
 import ChatCore

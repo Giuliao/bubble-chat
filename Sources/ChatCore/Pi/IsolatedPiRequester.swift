@@ -1,24 +1,29 @@
 import Foundation
 
 /// Main-queue owned. Each alert has a separate, ephemeral RPC process; no tool or extension execution.
-public final class MonitorAdvisor {
+public final class IsolatedPiRequester {
+    public enum Output { case shortLine, structured }
     private let root: URL, environment: [String: String], timeout: TimeInterval
+    private let output: Output
     public var isBusy: Bool { token != nil }
     private var child: PiChild?, token: UUID?
-    public init(root: URL, environment: [String: String] = ProcessInfo.processInfo.environment, timeout: TimeInterval = 20) {
-        self.root = root; self.environment = environment; self.timeout = timeout
+    public init(root: URL, environment: [String: String] = ProcessInfo.processInfo.environment, timeout: TimeInterval = 20, output: Output = .shortLine) {
+        self.root = root; self.environment = environment; self.timeout = timeout; self.output = output
     }
-    public func cancel() { token = nil; child?.close(); child = nil }
+    private var onCancel: (() -> Void)?
+    public func cancel() {
+        token = nil; child?.close(); child = nil
+        let callback = onCancel; onCancel = nil; callback?()
+    }
     /// Returns false if another event already has a pending request.
-    @discardableResult public func request(_ alert: MonitorAlert, completion: @escaping (String?) -> Void) -> Bool {
-        request(prompt: alert.prompt, completion: completion)
-    }
-    @discardableResult public func request(prompt: String, trace: @escaping (String) -> Void = { _ in }, completion: @escaping (String?) -> Void) -> Bool {
+    @discardableResult public func request(prompt: String, trace: @escaping (String) -> Void = { _ in }, notifyOnCancel: Bool = false, completion: @escaping (String?) -> Void) -> Bool {
         guard token == nil else { trace("busy"); return false }
         let id = UUID(); token = id
+        if notifyOnCancel { onCancel = { completion(nil) } }
         var final: String?, finalStatus = "missing_final"
         func finish(_ status: String, _ result: String? = nil) {
             guard self.token == id else { return }
+            self.onCancel = nil
             trace(status); self.cancel(); completion(result)
         }
         var failureStatus = "configuration_failed"
@@ -37,8 +42,14 @@ public final class MonitorAdvisor {
                 case .retry: trace("provider_retry")
                 case let .final(text, reason, error):
                     if reason == "stop" {
-                        let cleaned = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-                        final = cleaned.isEmpty ? nil : String(cleaned.prefix(180))
+                        switch self?.output {
+                        case .structured:
+                            let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            final = !value.isEmpty && value.utf8.count <= 16_384 ? value : nil
+                        default:
+                            let cleaned = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                            final = cleaned.isEmpty ? nil : String(cleaned.prefix(180))
+                        }
                         finalStatus = final == nil ? "empty_reply" : "reply_received"
                     } else {
                         final = nil

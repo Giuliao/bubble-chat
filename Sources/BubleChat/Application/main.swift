@@ -3,6 +3,8 @@ import Combine
 import SwiftUI
 import ChatCore
 import BubbleDesktop
+import RSSFeature
+import CompanionFeature
 
 final class ChatPanel: NSPanel {
     override var canBecomeKey: Bool { true }
@@ -23,6 +25,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     lazy var prefs = BubblePreferences(root: session.root)
     lazy var bubbles = BubblePresenter(prefs: prefs, session: session, log: log)
     lazy var activity = ActivityHistory(root: session.root)
+    private lazy var rssIntegration = RSSIntegration(chat: session)
+    private lazy var rss = RSSController(root: session.root, ports: RSSPorts(
+        summarize: { [weak self] prompt in
+            guard let self else { throw CancellationError() }
+            return try await self.rssIntegration.summarize(prompt)
+        }, session: { [weak self] in self?.rssIntegration.readySession },
+        deliver: { [weak self] digest, target in await self?.rssIntegration.deliver(digest, to: target) ?? .wait },
+        published: { [weak self] digest, target, showBubble in
+            guard let self, !self.quitting else { return }
+            self.activity.record(digest.summary, source: .rss, at: digest.created, id: digest.id, sessionName: target)
+            if showBubble, self.session.currentSessionFile?.lastPathComponent == target {
+                self.bubbles.showMonitorAlert(digest.bubble, trace: digest.id.uuidString)
+            }
+        },
+        trace: { [log] event in log.note(event) }))
     lazy var voice = VoiceInput(chat: session, log: log, prefs: prefs)
     lazy var monitors = MonitorCoordinator(root: session.root, log: log, show: { [weak self] in self?.deliver($0, from: .monitor, trace: $1) })
     lazy var companion = Companion(chat: session, log: log, show: { [weak self] in self?.deliver($0, from: .conversation, trace: $1) },
@@ -58,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
     @objc func settings() {
         if preferencesWindow == nil {
-            let view = AllSettings(prefs: prefs, monitor: monitors, companion: companion, voice: voice, connection: ConnectionDraft(root: session.root),
+            let view = AllSettings(prefs: prefs, monitor: monitors, companion: companion, voice: voice, rssPage: { [rss] in AnyView(RSSSettings(rss: rss)) }, connection: ConnectionDraft(root: session.root),
                                    preview: { [weak self] in self?.bubbles.preview() }, openFolder: { [weak self] in self?.openConfig() },
                                    openDiagnostics: { [weak self] in self?.openDiagnostics() })
             let host = NSHostingController(rootView: view)
@@ -128,11 +145,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         panel.isFloatingPanel = true; panel.level = .floating; panel.hidesOnDeactivate = false
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.isReleasedWhenClosed = false
         panel.title = "Buble Chat"; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let chatHost = NSHostingView(rootView: ChatOverlay(chat: session, activity: activity, prefs: prefs, settings: { [weak self] in self?.settings() }, close: { [weak self] in self?.panel.performClose(nil) }))
+        let chatHost = NSHostingView(rootView: ChatOverlay(chat: session, activity: activity, prefs: prefs, rssHistory: { [rss] in AnyView(RSSHistoryView(rss: rss)) }, settings: { [weak self] in self?.settings() }, close: { [weak self] in self?.panel.performClose(nil) }))
         chatHost.sizingOptions = [] // AppKit owns the resize limits, not the current SwiftUI page.
         panel.contentView = chatHost
         // Do not activate or order the chat panel on screen during launch.
-        session.connect(); monitors.start(); companion.start(); voice.start()
+        session.connect(); monitors.start(); companion.start(); voice.start(); rss.start()
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
         DispatchQueue.main.async { [weak self] in
@@ -189,7 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !quitting else { return .terminateLater }; quitting = true
         log.note("app stopping")
-        voice.stop(); companion.stop(); monitors.stop(); selectionReview.close()
+        voice.stop(); companion.stop(); monitors.stop(); rss.stop(); selectionReview.close()
         session.close { DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) } }
         return .terminateLater
     }

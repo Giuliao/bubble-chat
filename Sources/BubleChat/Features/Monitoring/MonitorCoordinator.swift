@@ -1,3 +1,4 @@
+import MonitoringFeature
 import AppKit
 import Combine
 import ChatCore
@@ -7,7 +8,7 @@ import ChatCore
     @Published private(set) var cpuStatus = "未启用"
     @Published private(set) var weatherStatus = "未启用"
     @Published private(set) var configError: String?
-    private let file: URL, advisor: MonitorAdvisor, show: (String, String) -> Void
+    private let file: URL, advisor: IsolatedPiRequester, show: (String, String) -> Void
     private let log: DiagnosticLog
     private var cpuState: String?
     private var cpuTimer: Timer?, weatherTask: Task<Void, Never>?, notifications = Set<AnyCancellable>()
@@ -16,7 +17,7 @@ import ChatCore
     private var active = false
     private var suspended = false
     init(root: URL, log: DiagnosticLog, show: @escaping (String, String) -> Void) {
-        file = root.appendingPathComponent("monitors.json"); advisor = MonitorAdvisor(root: root); self.show = show; self.log = log
+        file = root.appendingPathComponent("monitors.json"); advisor = IsolatedPiRequester(root: root); self.show = show; self.log = log
         options = (try? JSONDecoder().decode(MonitorOptions.self, from: Data(contentsOf: file))) ?? MonitorOptions()
         let center = NSWorkspace.shared.notificationCenter
         center.publisher(for: NSWorkspace.willSleepNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in

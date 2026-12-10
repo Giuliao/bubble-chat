@@ -47,7 +47,7 @@ pi 回复的桌面气泡原生渲染 Markdown：支持标题、粗体、斜体�
 - **天气**：手动填入地点坐标（可用城市中心，不使用定位权限）。启用、地点变更或唤醒后立即拉取 Open-Meteo，随后每 15 分钟轮询，失败约 30→60 分钟退避。比较当前气温与未来 3 小时内的逐时预报，任一预测温差达到设置值（默认 6°C）即提醒；同方向 3 小时内不重复通知（App 运行期间）。这是预报变化，不是气象局预警；坐标仅发给天气接口。
 - **pi**：采集和触发规则全部在本地运行，不让模型做监控或决定何时报警。先弹出本地提醒和建议；若开启 pi 建议，单次告警才启动独立 `pi --mode rpc --no-session`，仍沿用原模型配置，但关闭工具、扩展和上下文加载。stdin 的 `prompt` 命令携带结构化指标，例如 `{"type":"cpu_high","usage_percent":96,"peak_percent":99,"duration_s":10,"threshold_percent":90}`。天气只传当前/预计气温和剩余分钟数，不传地点、聊天、进程名或文件。如果 pi 忙、失败或 20 秒未完成，仍保留原本的本地提示，不重复发请求。环境需要使用扩展注册模型时，独立建议进程可能不可用，普通聊天不受影响。
 
-实现入口：`MonitorRules.swift` 定义事件和可测试规则；`MonitorSources.swift` 封装本机和 HTTP 数据源；`MonitorCoordinator.swift` 管理采样、开关和系统休眠；`MonitorAdvisor.swift` 隔离 pi RPC。扩展新提醒时复用“采集 → 规则 → 本地气泡 → 可选 pi”的链路，无需修改聊天会话。
+实现入口：`MonitorRules.swift` 定义事件和可测试规则；`MonitorSources.swift` 封装本机和 HTTP 数据源；`MonitorCoordinator.swift` 管理采样、开关和系统休眠；`IsolatedPiRequester.swift` 隔离 pi RPC。扩展新提醒时复用“采集 → 规则 → 本地气泡 → 可选 pi”的链路，无需修改聊天会话。
 
 ## 主动消息诊断
 
@@ -94,6 +94,12 @@ open dist/BubleChat.app
 
 模型无正文时不会伪造回复：标题区区分等待、生成和自动重试；模型不可用（例如 HTTP 503）会提示重试次数，最终失败会同时在聊天面板和标有「状态」的气泡中提示。终端模型配置和凭据不因此被修改。要单独检查桌面显示，请使用「设置 → 预览冒泡」，不需要访问模型服务。
 
+## RSS 订阅
+
+在「设置 → RSS 订阅」添加 RSS 2.0 或 Atom 地址并启用。首次只预览并建立去重基线；常规约每 30 分钟检查，自动摘要最多每小时一次，不用打开聊天窗。最多并发 3 个抓取请求；「立即检查」不调用模型，「现在总结」处理待总结更新。休眠暂停，唤醒后补查。
+
+标题和订阅内容的片段送给隔离的 pi 进程，不传主会话历史，不启用工具。摘要校验后排队，写入主会话后才冒泡，可直接语音接着问。「主动消息 → RSS」提供完整摘要和当批文章详情，打开详情不会调用模型。正文只保存源实际提供的纯文本，每条上限 64,000 字，不自动请求原文。订阅设置存于 `rss.json`，去重、待发摘要和历史存于 `rss.sqlite3`，均在 `~/.config/buble-chat/`。
+
 ## 进程与协议
 
 - 一个 App 持有一个长驻的 `pi --mode rpc` 子进程。`Process` 直接启动可执行文件，不拼接 shell 命令，不开 HTTP 监听端口。对模型服务的访问由 pi 负责。
@@ -111,6 +117,11 @@ BUBLE_TEST_PI="$(command -v pi)" sh scripts/test.sh
 
 第二条启用端到端测试：Swift 聊天控制器 → 真实 pi → 仅监听 127.0.0.1 的临时模型替身，验证增量回复、中止、创建新会话、持久化、重启恢复、退出。无需真实 API key，不会写入用户的聊天目录。测试机需有 `/usr/bin/python3`；运行 App 本身不需要 Python。
 
-主要入口：`Sources/BubleChat/` 是浮层和菜单栏，`Sources/ChatCore/` 是配置、子进程生命周期、协议解析与聊天状态。
+## 工程结构
+
+- `Sources/BubleChat/Application/` 是组装入口：创建协调器并接上会话、模型和气泡。`Features/` 按功能组织 SwiftUI / AppKit 界面，复用组件放 `Shared/`。
+- `RSSFeature`、`VoiceFeature`、`CompanionFeature`、`MonitoringFeature` 是独立 SwiftPM targets，彼此不直接依赖。RSS 通过 `RSSPorts` 注入模型、会话和发布能力，具体适配在 `Application/RSSIntegration.swift`。
+- `ChatCore` 管理 pi RPC、会话、日志与气泡数据；`BubbleDesktop` 封装原生桌面呈现。`IsolatedPiRequester` 是各功能共用的临时模型请求入口。
+- 待发 RSS 摘要在首次尝试前绑定目标会话。若过去一次写入结果不明，按摘要 ID 查目标会话的回执；切到别的会话不会把待确认摘要误发过去，未确认的投递会等待切回。
 
 参考：[KeyCastr](https://github.com/keycastr/keycastr)（仅参考桌面显示与拖动交互，未移植监听代码）、[pi CLI 集成](https://docs.pi.dev/latest/cli-integration)、[RPC 协议](https://docs.pi.dev/latest/rpc) 和 [JSON 事件](https://docs.pi.dev/latest/json)。

@@ -1,3 +1,4 @@
+import MonitoringFeature
 import Foundation
 import Testing
 @testable import ChatCore

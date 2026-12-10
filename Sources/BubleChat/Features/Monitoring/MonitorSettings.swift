@@ -1,3 +1,4 @@
+import MonitoringFeature
 import SwiftUI
 import ChatCore
 

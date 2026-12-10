@@ -26,6 +26,12 @@ class Model(BaseHTTPRequestHandler):
                 chunks = ('我更喜欢解释缘由的，', '过几个月回来看还知道自己为什么这么写。')
             else:
                 chunks = ('引用', '不匹配')
+        elif '你为用户整理 RSS 增量' in prompt:
+            body = json.dumps({'overview': 'RSS 测试概要', 'highlights': [{'article': 1, 'reason': '内容来自订阅源。' * 20}]}, ensure_ascii=False, indent=2)
+            chunks = (body[:70], body[70:])
+        elif '语音接RSS-demo' in prompt:
+            prior = str(request['messages'][:-1])
+            chunks = ('接着聊，', '这是 RSS 的第一条。') if 'RSS 测试概要' in prior and '你为用户整理 RSS 增量' not in prior else ('未找到', 'RSS 上下文。')
         elif '语音接天气-demo' in prompt:
             prior = request['messages'][:-1]
             pushes = [m for m in prior if '测试提醒：预计降温十度。' in str(m)]

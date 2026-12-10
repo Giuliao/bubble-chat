@@ -53,6 +53,7 @@ private struct ResizeGrip: NSViewRepresentable {
 final class Composer: ObservableObject {
     @Published var text = ""
     @Published var showingActivity = false
+    @Published var showingRSS = false
     @Published var replyingTo: ActivityMessage?
     @Published var showingSessions = false
     private var activeFile: URL?
@@ -74,6 +75,7 @@ struct ChatOverlay: View {
     @ObservedObject var chat: ChatSession
     @ObservedObject var activity: ActivityHistory
     @ObservedObject var prefs: BubblePreferences
+    let rssHistory: () -> AnyView
     let settings: () -> Void
     let close: () -> Void
     @Environment(\.colorScheme) private var scheme
@@ -111,7 +113,18 @@ struct ChatOverlay: View {
             Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 1)
             messageTabs
             if composer.showingActivity {
-                activityPage
+                VStack(spacing: 0) {
+                    HStack(spacing: 12) {
+                        Button("全部") { composer.showingRSS = false }
+                            .foregroundStyle(composer.showingRSS ? Color.secondary : mint)
+                            .accessibilityAddTraits(composer.showingRSS ? [] : .isSelected)
+                        Button("RSS") { composer.showingRSS = true }
+                            .foregroundStyle(composer.showingRSS ? mint : Color.secondary)
+                            .accessibilityAddTraits(composer.showingRSS ? .isSelected : [])
+                        Spacer()
+                    }.buttonStyle(.plain).font(.caption.weight(.semibold)).padding(.horizontal, 20).padding(.vertical, 4)
+                    if composer.showingRSS { rssHistory() } else { activityPage }
+                }
             } else {
                 conversationPage
             }
@@ -185,7 +198,7 @@ struct ChatOverlay: View {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             ForEach(chat.lines) { line in
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(line.source == .monitor ? "提醒" : line.source == .conversation ? "主动消息" : line.role == "user" ? "你" : "PI")
+                                    Text(line.source?.label ?? (line.role == "user" ? "你" : "PI"))
                                         .font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(line.role == "user" ? .secondary : mint)
                                     if let quote = line.quote {
                                         Label { Text(verbatim: quote).lineLimit(2) } icon: { Image(systemName: "quote.opening") }
@@ -241,7 +254,10 @@ struct ChatOverlay: View {
                         ForEach(activity.messages.reversed()) { message in
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
-                                    Text(message.source == .monitor ? "提醒" : "PI").foregroundStyle(mint)
+                                    Text(message.source.label).foregroundStyle(mint)
+                                    if message.source == .rss {
+                                        Button("RSS 历史") { composer.showingRSS = true }.buttonStyle(.plain).foregroundStyle(mint)
+                                    }
                                     Spacer()
                                     Text(message.date, format: .dateTime.month().day().hour().minute()).foregroundStyle(.secondary)
                                     if message.sessionName != nil {

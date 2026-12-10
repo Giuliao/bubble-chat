@@ -1,3 +1,6 @@
+import VoiceFeature
+import CompanionFeature
+import MonitoringFeature
 import Foundation
 import Testing
 @testable import ChatCore
@@ -62,10 +65,10 @@ struct IntegrationTests {
         let profileFiles = try file.subpathsOfDirectory(atPath: profile.path)
         #expect(!profileFiles.contains { $0.hasSuffix(".jsonl") })
         let savedSessions = try file.subpathsOfDirectory(atPath: root.appendingPathComponent("sessions").path)
-        let advisor = MonitorAdvisor(root: root, environment: env); defer { advisor.cancel() }
+        let advisor = IsolatedPiRequester(root: root, environment: env); defer { advisor.cancel() }
         var advice: String?, adviserFinished = false
-        #expect(advisor.request(.cpu(latest: 95, peak: 98, duration: 10)) { text in advice = text; adviserFinished = true })
-        #expect(!advisor.request(.weather(nowC: 22, forecastC: 12, minutesAhead: 60)) { _ in })
+        #expect(advisor.request(prompt: MonitorAlert.cpu(latest: 95, peak: 98, duration: 10).prompt) { text in advice = text; adviserFinished = true })
+        #expect(!advisor.request(prompt: MonitorAlert.weather(nowC: 22, forecastC: 12, minutesAhead: 60).prompt) { _ in })
         try await wait("独立 pi 建议") { adviserFinished }
         #expect(advice == "气泡就绪")
         adviserFinished = false; advice = nil
@@ -193,6 +196,28 @@ struct IntegrationTests {
         chat = ChatSession(root: root, environment: env)
         chat.connect(); try await wait("重启后恢复只有推送的会话") { chat.phase == .ready && chat.currentSessionFile == emptyFile }
         #expect(chat.lines.map(\.text) == [push])
+        let rssPi = IsolatedPiRequester(root: root, environment: env, output: .structured)
+        defer { rssPi.cancel() }
+        let beforeRSS = try Data(contentsOf: emptyFile)
+        var rawDigest: String?
+        #expect(rssPi.request(prompt: "你为用户整理 RSS 增量 — fixture") { rawDigest = $0 })
+        try await wait("隔离进程返回结构化 RSS 摘要") { rawDigest != nil }
+        let raw = try #require(rawDigest)
+        #expect(raw.count > 180 && raw.contains("\n"))
+        #expect(try Data(contentsOf: emptyFile) == beforeRSS)
+        let body = "RSS 测试概要\n1. 测试文章：内容来自订阅源。"
+        let rssID = UUID()
+        var rssRecorded: Bool?
+        chat.recordDelivery(body, source: .rss, id: rssID) { rssRecorded = $0 }
+        try await wait("RSS 摘要入主会话") { rssRecorded != nil }
+        #expect(rssRecorded == true)
+        #expect(try chat.archive.containsDelivery(rssID, source: .rss, named: emptyFile.lastPathComponent))
+        rssRecorded = nil
+        chat.recordDelivery(body, source: .rss, id: rssID) { rssRecorded = $0 }
+        #expect(rssRecorded == true && chat.lines.filter { $0.id == rssID }.count == 1)
+        #expect(chat.send("语音接RSS-demo"))
+        try await wait("RSS 语音接话保留上下文", session: chat) { chat.phase == .ready }
+        #expect(chat.lines.last?.text == "接着聊，这是 RSS 的第一条。")
         stopped = false; chat.close { stopped = true }; try await wait("再次清理子进程") { stopped }
     }
 }

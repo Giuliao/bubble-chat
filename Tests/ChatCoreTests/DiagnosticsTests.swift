@@ -21,21 +21,9 @@ struct DiagnosticsTests {
         }
     }
 
-    @Test func separatesLocalSilenceFromModelSilence() {
-        let options = CompanionOptions()
-        var gate = CompanionGate()
-        #expect(gate.decision(now: 0, options: options, roll: 0.99, jitter: 0) == .sampledOut)
-        #expect(gate.decision(now: 0, options: options, roll: 0.01, jitter: 0) == .scheduled(12))
-        gate.record(at: 0)
-        #expect(gate.decision(now: 10, options: options, roll: 0.01, jitter: 0) == .cooldown)
-        #expect(CompanionSpeech.classify("随口聊： SKIP") == .skip)
-        #expect(CompanionSpeech.classify("Pi:") == .empty)
-        #expect(CompanionSpeech.classify("随口说一句。") == .line("随口说一句。"))
-    }
-
     @Test func modelErrorIsReducedToCategory() {
-        #expect(MonitorAdvisor.modelStatus(reason: "error", error: "service unavailable (503): private details") == "provider_http_503")
-        #expect(MonitorAdvisor.modelStatus(reason: "error", error: "missing API key: private details") == "provider_auth")
-        #expect(MonitorAdvisor.modelStatus(reason: "error", error: "private details") == "model_failed")
+        #expect(IsolatedPiRequester.modelStatus(reason: "error", error: "service unavailable (503): private details") == "provider_http_503")
+        #expect(IsolatedPiRequester.modelStatus(reason: "error", error: "missing API key: private details") == "provider_auth")
+        #expect(IsolatedPiRequester.modelStatus(reason: "error", error: "private details") == "model_failed")
     }
 }

@@ -1,3 +1,4 @@
+import CompanionFeature
 import AppKit
 import SwiftUI
 import ChatCore
@@ -6,10 +7,10 @@ import ChatCore
     @Published private(set) var excerpt = ""
     @Published private(set) var result: String?
     @Published private(set) var sending = false
-    private let advisor: MonitorAdvisor
+    private let advisor: IsolatedPiRequester
     private var window: NSWindow?
     private var request = UUID()
-    init(root: URL) { advisor = MonitorAdvisor(root: root) }
+    init(root: URL) { advisor = IsolatedPiRequester(root: root) }
 
     func open(_ text: String) {
         clear(); excerpt = text

@@ -8,7 +8,12 @@ let package = Package(
     targets: [
         .target(name: "ChatCore", resources: [.copy("Resources/buble-session.ts")]),
         .target(name: "BubbleDesktop", dependencies: ["ChatCore"]),
-        .executableTarget(name: "BubleChat", dependencies: ["ChatCore", "BubbleDesktop"]),
-        .testTarget(name: "ChatCoreTests", dependencies: ["ChatCore", "BubbleDesktop"])
+        .target(name: "RSSFeature", linkerSettings: [.linkedLibrary("sqlite3")]),
+        .target(name: "VoiceFeature"),
+        .target(name: "CompanionFeature"),
+        .target(name: "MonitoringFeature"),
+        .executableTarget(name: "BubleChat", dependencies: ["ChatCore", "BubbleDesktop", "RSSFeature", "VoiceFeature", "CompanionFeature", "MonitoringFeature"]),
+        .testTarget(name: "RSSFeatureTests", dependencies: ["RSSFeature"]),
+        .testTarget(name: "ChatCoreTests", dependencies: ["ChatCore", "BubbleDesktop", "VoiceFeature", "CompanionFeature", "MonitoringFeature"])
     ]
 )

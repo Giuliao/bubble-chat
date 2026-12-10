@@ -54,6 +54,26 @@ public struct SessionArchive: Sendable {
         try move(file)
     }
 
+    /// Checks the append-only delivery receipt, including compacted messages.
+    public func containsDelivery(_ id: UUID, source: ActivityMessage.Source, named name: String) throws -> Bool {
+        guard !name.isEmpty, name == (name as NSString).lastPathComponent else { throw ChatFailure("无效的会话名称。") }
+        let candidate = directory.appendingPathComponent(name)
+        guard let file = validFile(candidate) else {
+            if FileManager.default.fileExists(atPath: candidate.path) { throw ChatFailure("无法验证会话回执。") }
+            return false
+        }
+        let data = try Data(contentsOf: file, options: .mappedIfSafe)
+        let token = Data(id.uuidString.utf8)
+        guard data.range(of: token) != nil else { return false }
+        return data.split(separator: 10).contains { line in
+            guard line.range(of: token) != nil,
+                  let entry = try? JSONSerialization.jsonObject(with: Data(line)) as? Object,
+                  entry["type"] as? String == "custom_message", entry["customType"] as? String == "buble-delivery",
+                  let details = entry["details"] as? Object else { return false }
+            return details["id"] as? String == id.uuidString && details["source"] as? String == source.rawValue
+        }
+    }
+
     public func preview(_ conversation: SavedConversation) throws -> [ChatLine] {
         guard let file = validFile(conversation.file) else { throw ChatFailure("会话文件不可用。") }
         let data = try Data(contentsOf: file, options: .mappedIfSafe)

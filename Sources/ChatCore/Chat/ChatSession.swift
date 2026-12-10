@@ -135,6 +135,7 @@ public final class ChatSession: ObservableObject {
     /// Calls completion once; only pi-confirmed deliveries are part of the model context.
     public func recordDelivery(_ text: String, source: ActivityMessage.Source, id: UUID, completion: @escaping (Bool) -> Void) {
         let body = String(text.prefix(2_000)).trimmingCharacters(in: .whitespacesAndNewlines)
+        if phase == .ready, lines.contains(where: { $0.id == id && $0.source == source && $0.text == body }) { completion(true); return }
         guard bridgeReady, phase != .offline, phase != .connecting, child != nil, !body.isEmpty,
               deliveries.count < 12 else { completion(false); return }
         deliveries.append(Delivery(line: ChatLine("assistant", body, source: source, id: id), complete: completion))

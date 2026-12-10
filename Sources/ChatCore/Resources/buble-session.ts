@@ -8,10 +8,12 @@ export default function bubleSession(pi) {
       const envelope = JSON.parse(args);
       const { id, source, text } = envelope;
       if (envelope.token !== token || typeof text !== "string" || !text.trim() ||
-          !["conversation", "monitor"].includes(source) || typeof id !== "string") {
+          !["conversation", "monitor", "rss"].includes(source) || typeof id !== "string") {
         throw new Error("Invalid Buble Chat delivery");
       }
       if (!ctx.isIdle()) throw new Error("Buble Chat session is busy");
+      if (ctx.sessionManager.getBranch().some(entry => entry.type === "custom_message" &&
+          entry.customType === "buble-delivery" && entry.details?.id === id)) return;
       pi.sendMessage({ customType: "buble-delivery", content: text, display: true, details: { id, source } },
                      { triggerTurn: false });
     },

@@ -2,7 +2,10 @@ import Foundation
 import Combine
 
 public struct ActivityMessage: Identifiable, Codable, Equatable {
-    public enum Source: String, Codable { case conversation, monitor }
+    public enum Source: String, Codable {
+        case conversation, monitor, rss
+        public var label: String { switch self { case .conversation: return "主动消息"; case .monitor: return "提醒"; case .rss: return "RSS" } }
+    }
     public let id: UUID
     public let date: Date
     public let source: Source
@@ -34,7 +37,7 @@ public struct ActivityMessage: Identifiable, Codable, Equatable {
     @discardableResult public func record(_ raw: String, source: ActivityMessage.Source, at date: Date = Date(),
                                           id: UUID = UUID(), sessionName: String? = nil) -> RecordResult {
         let text = String(raw.prefix(2_000)).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return .ignored }
+        guard !text.isEmpty, !messages.contains(where: { $0.id == id }) else { return .ignored }
         messages.append(ActivityMessage(id: id, date: date, source: source, text: text, sessionName: sessionName))
         if messages.count > Self.capacity { messages.removeFirst(messages.count - Self.capacity) }
         guard canWrite else { return .memoryOnly }

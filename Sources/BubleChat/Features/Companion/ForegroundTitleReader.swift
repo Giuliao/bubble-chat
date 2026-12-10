@@ -1,3 +1,4 @@
+import CompanionFeature
 import Foundation
 import ApplicationServices
 
