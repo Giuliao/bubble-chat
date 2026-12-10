@@ -72,7 +72,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         log.note("app accessibility_onboarding=\(onboarding.rawValue)")
         sessionProbe = session.$phase.removeDuplicates().sink { [log] phase in log.note("chat phase=\(phase)") }
         NSApp.setActivationPolicy(.regular)
-        // The packaged CFBundleIconFile supplies both Finder and Dock; don't override it at launch.
+        // Finder uses CFBundleIconFile. Give the running Dock tile the actual artwork too,
+        // rather than relying on the icon cached for a previous build of the same bundle.
+        if let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") as? String,
+           let url = Bundle.main.url(forResource: name, withExtension: nil),
+           let icon = NSImage(contentsOf: url), icon.isValid {
+            NSApp.applicationIconImage = icon
+            NSApp.dockTile.display()
+            log.note("app dock_icon=applied")
+        } else {
+            log.note("app dock_icon=bundle_icon_unavailable")
+        }
         _ = bubbles
         let menu = NSMenu(), edit = NSMenu(title: "编辑"), editItem = NSMenuItem(title: "编辑", action: nil, keyEquivalent: "")
         for (title, action, key) in [("撤销", "undo:", "z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"), ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")] {

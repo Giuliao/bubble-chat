@@ -23,4 +23,6 @@ mv -f "$staged" "$app/Contents/MacOS/BubleChat"
 trap - EXIT
 cp scripts/Info.plist "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
+# In-place rebuilds otherwise leave the bundle directory timestamp unchanged.
+touch "$app"
 printf '已构建：%s/%s\n' "$PWD" "$app"
