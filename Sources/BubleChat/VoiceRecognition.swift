@@ -1,6 +1,25 @@
 import AVFoundation
 import Foundation
 import Speech
+import ChatCore
+
+// Owned by a single audio tap. Only the throttled scalar level leaves this callback.
+private final class TapMeter {
+    private var nextSample = 0.0
+    func measure(_ buffer: AVAudioPCMBuffer) -> Double? {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now >= nextSample else { return nil }
+        nextSample = now + 1.0 / 25
+        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return 0 }
+        let stride = max(1, buffer.stride)
+        var squares = 0.0, count = 0
+        for i in Swift.stride(from: 0, to: Int(buffer.frameLength), by: 4) {
+            let sample = Double(samples[i * stride])
+            squares += sample * sample; count += 1
+        }
+        return VoiceFeedback.normalizedLevel(rms: sqrt(squares / Double(count)))
+    }
+}
 
 @MainActor final class VoiceRecognition {
     enum Failure: String, Error { case permission, unsupported, unavailable, microphone, recognition }
@@ -9,30 +28,45 @@ import Speech
     private var task: SFSpeechRecognitionTask?
     private var token = UUID()
 
-    static var authorized: Bool {
-        AVCaptureDevice.authorizationStatus(for: .audio) == .authorized && SFSpeechRecognizer.authorizationStatus() == .authorized
+    static var microphone: VoicePermission {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .notDetermined: return .pending
+        case .authorized: return .allowed
+        case .denied: return .denied
+        default: return .restricted
+        }
     }
-    static func authorize() async -> Bool {
-        // A bare swift run executable may not have the required privacy descriptions.
-        guard Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") != nil,
-              Bundle.main.object(forInfoDictionaryKey: "NSSpeechRecognitionUsageDescription") != nil else { return false }
-        let microphone = AVCaptureDevice.authorizationStatus(for: .audio)
-        if microphone == .notDetermined {
-            guard await AVCaptureDevice.requestAccess(for: .audio) else { return false }
-        } else if microphone != .authorized { return false }
-        guard !Task.isCancelled else { return false }
-        let speech = SFSpeechRecognizer.authorizationStatus()
-        if speech == .notDetermined {
-            return await withCheckedContinuation { continuation in
-                SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0 == .authorized) }
+    static var speech: VoicePermission {
+        switch SFSpeechRecognizer.authorizationStatus() {
+        case .notDetermined: return .pending
+        case .authorized: return .allowed
+        case .denied: return .denied
+        default: return .restricted
+        }
+    }
+    static var authorized: Bool { microphone == .allowed && speech == .allowed }
+    static var canRequest: Bool { microphone.canRequest || (microphone == .allowed && speech.canRequest) }
+    static var canPrompt: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") != nil &&
+        Bundle.main.object(forInfoDictionaryKey: "NSSpeechRecognitionUsageDescription") != nil
+    }
+    static func authorize(statusChanged: () -> Void) async {
+        guard canPrompt, !Task.isCancelled else { return }
+        if microphone.canRequest { _ = await AVCaptureDevice.requestAccess(for: .audio) }
+        guard !Task.isCancelled else { return }
+        statusChanged()
+        // If microphone access was refused, speech authorization alone cannot make recording work.
+        guard microphone == .allowed else { return }
+        if speech.canRequest {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                SFSpeechRecognizer.requestAuthorization { _ in continuation.resume() }
             }
         }
-        return speech == .authorized
     }
 
     private var recognizer: SFSpeechRecognizer?
 
-    func start(locale: Locale, completion: @escaping (Result<String, Failure>) -> Void) throws {
+    func start(locale: Locale, level: @escaping (Double) -> Void, completion: @escaping (Result<String, Failure>) -> Void) throws {
         cancel()
         guard Self.authorized else { throw Failure.permission }
         guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.supportsOnDeviceRecognition else { throw Failure.unsupported }
@@ -45,8 +79,16 @@ import Speech
         request.shouldReportPartialResults = false
         request.taskHint = .dictation
         self.engine = engine; self.request = request; self.recognizer = recognizer
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in request.append(buffer) }
-        let token = self.token
+        let meter = TapMeter(), token = self.token
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            request.append(buffer)
+            if let value = meter.measure(buffer) {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.token == token, self.engine != nil else { return }
+                    level(value)
+                }
+            }
+        }
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let outcome: Result<String, Failure>
             if let result, result.isFinal { outcome = .success(result.bestTranscription.formattedString) }
