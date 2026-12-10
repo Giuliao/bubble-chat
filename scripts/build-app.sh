@@ -4,7 +4,16 @@ cd "$(dirname "$0")/.."
 swift build -c release --product BubleChat
 bin=$(swift build -c release --show-bin-path)
 app=dist/BubleChat.app
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+# Compile the same master artwork to all conventional Finder/Dock resolutions before signing.
+icon_tmp=$(mktemp -d)
+trap 'rm -rf "$icon_tmp"' EXIT
+mkdir "$icon_tmp/BubleChat.iconset"
+swift scripts/render-icon.swift Assets/BubbleArtwork.png "$icon_tmp/BubleChat.iconset"
+iconutil -c icns "$icon_tmp/BubleChat.iconset" -o "$icon_tmp/BubleChat.icns"
+cp "$icon_tmp/BubleChat.icns" "$app/Contents/Resources/BubleChat.icns"
+rm -rf "$icon_tmp"
+trap - EXIT
 # Replace the file rather than truncating the executable of a running instance.
 staged=$(mktemp "$app/Contents/MacOS/.BubleChat.XXXXXX")
 trap 'rm -f "$staged"' EXIT

@@ -72,15 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         log.note("app accessibility_onboarding=\(onboarding.rawValue)")
         sessionProbe = session.$phase.removeDuplicates().sink { [log] phase in log.note("chat phase=\(phase)") }
         NSApp.setActivationPolicy(.regular)
-        if let icon = NSImage(systemSymbolName: "bubble.left.and.bubble.right.fill", accessibilityDescription: "Buble Chat")?.withSymbolConfiguration(.init(pointSize: 94, weight: .medium)) {
-            let tile = NSImage(size: NSSize(width: 128, height: 128), flipped: false) { rect in
-                NSColor(calibratedRed: 0.12, green: 0.20, blue: 0.20, alpha: 1).setFill()
-                NSBezierPath(roundedRect: rect.insetBy(dx: 5, dy: 5), xRadius: 26, yRadius: 26).fill()
-                let symbol = icon.withSymbolConfiguration(.init(paletteColors: [.systemMint])) ?? icon
-                symbol.draw(in: rect.insetBy(dx: 23, dy: 28)); return true
-            }
-            NSApp.applicationIconImage = tile
-        }
+        // The packaged CFBundleIconFile supplies both Finder and Dock; don't override it at launch.
         _ = bubbles
         let menu = NSMenu(), edit = NSMenu(title: "编辑"), editItem = NSMenuItem(title: "编辑", action: nil, keyEquivalent: "")
         for (title, action, key) in [("撤销", "undo:", "z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"), ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")] {
@@ -93,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         appMenu.addItem(.separator()); appMenu.addItem(withTitle: "退出 Buble Chat", action: #selector(quit), keyEquivalent: "q").target = self
         menu.addItem(appItem); appItem.submenu = appMenu; menu.addItem(editItem); editItem.submenu = edit; NSApp.mainMenu = menu
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: "Buble Chat")
+        statusItem.button?.image = BubbleMark.template
         statusItem.button?.toolTip = "Buble Chat"
         let actions = statusMenu
         for (title, selector) in [("显示 / 隐藏聊天", #selector(toggle)), ("设置…", #selector(settings)), ("诊断日志…", #selector(openDiagnostics)), ("打开配置目录", #selector(openConfig)), ("退出 Buble Chat", #selector(quit))] {

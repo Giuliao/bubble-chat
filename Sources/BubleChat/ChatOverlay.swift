@@ -30,7 +30,7 @@ struct ChatOverlay: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "bubble.left.and.bubble.right.fill").foregroundStyle(mint)
+                Image(nsImage: BubbleMark.template).renderingMode(.template).foregroundStyle(mint).accessibilityHidden(true)
                 Text("Buble Chat").font(.system(size: 14, weight: .semibold, design: .rounded))
                 Circle().fill(chat.phase == .offline ? Color.orange : mint).frame(width: 5, height: 5)
                 Text(status).foregroundStyle(.secondary).font(.caption)
