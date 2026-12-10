@@ -86,7 +86,7 @@ final class BubblePresenter {
         }.store(in: &tokens)
         session.$phase.sink { [weak self] phase in
             guard let self, phase == .ready || phase == .offline else { return }
-            self.flush(); self.feed.finishOpen(now: self.clock)
+            self.flush(); self.feed.finishOpen(now: self.clock); self.wake()
         }.store(in: &tokens)
         prefs.$value.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.draw() } }.store(in: &tokens)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification).sink { [weak self] _ in self?.draw() }.store(in: &tokens)
@@ -106,10 +106,11 @@ final class BubblePresenter {
         wake()
     }
     func preview() {
-        feed.update(UUID(), text: "这是第一段。文字会在同一个气泡里逐字出现。\n\n这是第二段。上一段打完，下一段才开始。", final: true, now: clock); wake()
+        let text = "# Markdown 预览\n这是 **粗体**、*斜体* 和 `行内代码`。\n\n- 列表可以逐字显示\n- 代码中的空行也会保留\n\n```swift\nlet text = \"你好，气泡！\"\n\nprint(text)\n```"
+        feed.update(UUID(), text: text, final: true, now: clock, markdown: true); wake()
     }
     private func flush() {
-        guard let p = latest else { return }; latest = nil; feed.update(p.id, text: p.text, final: p.final, now: clock)
+        guard let p = latest else { return }; latest = nil; feed.update(p.id, text: p.text, final: p.final, now: clock, markdown: true)
     }
     private func wake() {
         guard timer == nil else { return }; draw()

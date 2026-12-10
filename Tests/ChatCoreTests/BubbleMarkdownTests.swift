@@ -1,0 +1,90 @@
+import AppKit
+import Testing
+@testable import ChatCore
+@testable import BubbleDesktop
+
+struct BubbleMarkdownTests {
+    @Test func rendersCommonMarkdownToTextAndStyles() {
+        let text = BubbleText.markdown("# 说明\n\n**粗体** *斜体* `code` [链接](https://example.com) ![示意图](https://example.com/sample.png)\n\n> 引用\n> 下一行\n\n- 第一项\n  1. 内层\n- 第二项")
+        #expect(text.string == "说明\n粗体 斜体 code 链接 示意图\n│ 引用\n│ 下一行\n• 第一项\n  1. 内层\n• 第二项")
+        #expect(text.runs.contains { $0.text == "说明" && $0.style.headingLevel == 1 })
+        #expect(text.runs.contains { $0.text == "粗体" && $0.style.bold })
+        #expect(text.runs.contains { $0.text == "斜体" && $0.style.italic })
+        #expect(text.runs.contains { $0.text == "code" && $0.style.code })
+        #expect(text.runs.contains { $0.text == "链接" && $0.style.link })
+        #expect(text.runs.contains { $0.text == "示意图" && !$0.style.link })
+        #expect(BubbleText.markdown("5. 第五项\n6. 第六项").string == "5. 第五项\n6. 第六项")
+    }
+
+    @Test func noFormattingSyntaxFlashesDuringStreamingOrTyping() {
+        var feed = BubbleFeed(); let id = UUID()
+        feed.update(id, text: "**👩🏽‍💻", final: false, now: 0, markdown: true)
+        feed.advance(now: 0, seconds: 5)
+        #expect(!feed.hasWork)
+        feed.update(id, text: "**👩🏽‍💻好**\n\n`unfinished", final: false, now: 0.125, markdown: true)
+        feed.advance(now: 0.125, seconds: 5, rate: 8)
+        #expect(feed.visible.map(\.text) == ["👩🏽‍💻"])
+        #expect(feed.visible.first?.content.runs.first?.style.bold == true)
+        feed.advance(now: 0.25, seconds: 5, rate: 8)
+        #expect(feed.visible.map(\.text) == ["👩🏽‍💻好"])
+        feed.update(id, text: "**👩🏽‍💻好**\n\n`finished`", final: true, now: 0.25, markdown: true)
+        feed.advance(now: 0.375, seconds: 5, rate: 8)
+        #expect(feed.visible.map(\.text) == ["👩🏽‍💻好", "f"])
+    }
+
+    @Test func codeFenceIsIndependentAndKeepsBlankLinesAndLiteralMarkdown() {
+        let code = "  let marker = \"**\"\n\n  print(marker)"
+        let open = "前言\n~~~swift\n" + code
+        var feed = BubbleFeed(); let id = UUID()
+        feed.update(id, text: open, final: false, now: 0, markdown: true)
+        feed.advance(now: 0, seconds: 5, animate: false)
+        #expect(feed.visible.map(\.text) == ["前言"])
+        feed.update(id, text: open + "\n~~~", final: false, now: 0.5, markdown: true)
+        feed.advance(now: 0.5, seconds: 5, animate: false)
+        #expect(feed.visible.map(\.text) == ["前言"])
+        feed.update(id, text: open + "\n~~~\n后记", final: true, now: 1, markdown: true)
+        feed.advance(now: 1, seconds: 5, animate: false)
+        feed.advance(now: 1.5, seconds: 5, animate: false)
+        #expect(feed.visible.map(\.text) == ["前言", code, "后记"])
+        #expect(feed.visible[1].content.runs.first?.style.code == true)
+    }
+
+    @Test func finalizesBufferedTextIfStreamEndsWithoutFinalPacket() {
+        var feed = BubbleFeed(); let id = UUID()
+        feed.update(id, text: "前段\n\n**尾段**", final: false, now: 0, markdown: true)
+        feed.advance(now: 0, seconds: 5, animate: false)
+        feed.finishOpen(now: 1)
+        feed.advance(now: 1, seconds: 5, animate: false)
+        #expect(feed.visible.map(\.text) == ["前段", "尾段"])
+    }
+
+    @Test func plainMessagesKeepLiteralSyntaxAndTablesFallBackToText() {
+        var feed = BubbleFeed(); let source = "**状态** `error`"
+        feed.update(UUID(), text: source, final: true, now: 0, instant: true)
+        feed.advance(now: 0, seconds: 5)
+        #expect(feed.visible.first?.text == source)
+        let table = "| A | B |\n| --- | --- |\n| 1 | 2 |"
+        #expect(BubbleText.markdown(table).string == table)
+    }
+
+    @MainActor @Test func usesNativeFontsAndNeverAddsActiveLinksOrAttachments() throws {
+        let text = BubbleText.markdown("# Title\n\n**Bold** *Italic* `Code` [Link](https://example.com)")
+        let rendered = CaptionStack.render(text, fontSize: 24, textColor: .black, letterSpacing: 2, lineSpacing: 5)
+        let ns = rendered.string as NSString
+        func attributes(_ word: String) -> [NSAttributedString.Key: Any] {
+            rendered.attributes(at: ns.range(of: word).location, effectiveRange: nil)
+        }
+        let heading = try #require(attributes("Title")[.font] as? NSFont)
+        let bold = try #require(attributes("Bold")[.font] as? NSFont)
+        let italic = try #require(attributes("Italic")[.font] as? NSFont)
+        let code = try #require(attributes("Code")[.font] as? NSFont)
+        #expect(heading.pointSize > 24)
+        #expect(NSFontManager.shared.traits(of: bold).contains(.boldFontMask))
+        #expect(NSFontManager.shared.traits(of: italic).contains(.italicFontMask))
+        #expect(code.isFixedPitch)
+        #expect((attributes("Link")[.underlineStyle] as? Int) == NSUnderlineStyle.single.rawValue)
+        #expect(attributes("Link")[.link] == nil && attributes("Link")[.attachment] == nil)
+        #expect((attributes("Code")[.kern] as? CGFloat) == 2)
+        #expect((attributes("Bold")[.paragraphStyle] as? NSParagraphStyle)?.lineSpacing == 5)
+    }
+}

@@ -9,7 +9,7 @@ struct CaptionStackTests {
         let screen = CGRect(x: -800, y: 0, width: 800, height: 600)
         #expect(o.anchor == .topLeft && o.flow == .downward)
         var f = BubbleFeed(); let first = String(repeating: "第一段很长，要自然换行。", count: 10)
-        f.update(id, text: first + "\n\n```bash\nsecond line\n```", final: true, now: 0)
+        f.update(id, text: "**" + first + "**\n\n```bash\nsecond line\n```", final: true, now: 0, markdown: true)
         f.advance(now: 0, seconds: 1, animate: false, fadeDuration: 1)
         let one = stack.update(items: f.visible, screen: screen, options: o)
         f.advance(now: 0.25, seconds: 1, animate: false, fadeDuration: 1)

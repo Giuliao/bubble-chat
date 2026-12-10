@@ -9,7 +9,14 @@ import ChatCore
         let font, letterSpacing, lineSpacing, width: CGFloat
         let color: BubbleColor
     }
-    private struct Measurement { let text: String; let typography: Typography; let attributed: NSAttributedString; let size: CGSize }
+    private struct Measurement {
+        let text: String
+        let content: BubbleText
+        let typography: Typography
+        let rendered: NSAttributedString
+        let attributed: NSAttributedString
+        let size: CGSize
+    }
     private var cache = [BubbleFeed.Key: Measurement]()
     private var rows: [Row] = []
     var rowFrames: [CGRect] { rows.map(\.frame) }
@@ -24,6 +31,35 @@ import ChatCore
     private let flags: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
     private let dx: CGFloat = 13, dy: CGFloat = 7
 
+    static func render(_ content: BubbleText, fontSize: CGFloat, textColor: NSColor,
+                       letterSpacing: CGFloat, lineSpacing: CGFloat) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = lineSpacing
+        var base: [NSAttributedString.Key: Any] = [.foregroundColor: textColor, .paragraphStyle: paragraph]
+        if letterSpacing != 0 { base[.kern] = letterSpacing }
+        let normal = NSFont.systemFont(ofSize: fontSize, weight: .medium)
+        if content.runs.isEmpty {
+            base[.font] = normal
+            return NSAttributedString(string: content.string, attributes: base)
+        }
+        let result = NSMutableAttributedString()
+        for run in content.runs {
+            let style = run.style
+            let scale: CGFloat = style.headingLevel.map { $0 == 1 ? 1.25 : ($0 == 2 ? 1.15 : 1.06) } ?? 1
+            let size = fontSize * scale
+            let weight: NSFont.Weight = (style.bold || style.headingLevel != nil) ? .bold : .medium
+            var font = style.code ? NSFont.monospacedSystemFont(ofSize: size * 0.93, weight: weight)
+                                  : (scale == 1 && weight == .medium ? normal : NSFont.systemFont(ofSize: size, weight: weight))
+            if style.italic { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+            var attributes = base
+            attributes[.font] = font
+            if style.link { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+            if style.strike { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            result.append(NSAttributedString(string: run.text, attributes: attributes))
+        }
+        return result
+    }
+
     /// Returns the one window's desktop frame. Rows use top-down local coordinates.
     public func update(items: [BubbleFeed.Item], screen: CGRect, options o: BubbleOptions) -> CGRect {
         let autoWidth = min(max(380, screen.width * 0.42), 630) - 2 * dx
@@ -33,20 +69,22 @@ import ChatCore
         var nextCache = [BubbleFeed.Key: Measurement]()
         let measures = items.map { item -> Measurement in
             let m: Measurement
-            if let c = cache[item.key], c.text == item.text, c.typography == typography { m = c }
+            let previous = cache[item.key]
+            if let c = previous, c.text == item.text, c.content == item.content, c.typography == typography { m = c }
             else {
-                var attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: typography.font, weight: .medium), .foregroundColor: color(typography.color)]
-                if typography.letterSpacing != 0 { attributes[.kern] = typography.letterSpacing }
-                if typography.lineSpacing != 0 {
-                    let style = NSMutableParagraphStyle()
-                    style.lineSpacing = typography.lineSpacing
-                    attributes[.paragraphStyle] = style
+                let rendered: NSAttributedString
+                if let c = previous, c.content == item.content, c.typography == typography { rendered = c.rendered }
+                else {
+                    rendered = Self.render(item.content, fontSize: typography.font, textColor: color(typography.color),
+                                           letterSpacing: typography.letterSpacing, lineSpacing: typography.lineSpacing)
                 }
-                let attributed = NSAttributedString(string: item.text, attributes: attributes)
+                // The feed reveals whole graphemes; AppKit indexes the styled string in UTF-16.
+                let attributed = rendered.attributedSubstring(from: NSRange(location: 0, length: item.text.utf16.count))
                 let natural = max(1, ceil(attributed.size().width))
                 let w = min(natural, available)
                 let measured = attributed.boundingRect(with: CGSize(width: w, height: CGFloat.greatestFiniteMagnitude), options: flags)
-                m = Measurement(text: item.text, typography: typography, attributed: attributed, size: CGSize(width: w + 2 * dx, height: ceil(measured.height) + 2 * dy))
+                m = Measurement(text: item.text, content: item.content, typography: typography, rendered: rendered,
+                                attributed: attributed, size: CGSize(width: w + 2 * dx, height: ceil(measured.height) + 2 * dy))
             }
             nextCache[item.key] = m; return m
         }

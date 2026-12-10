@@ -117,12 +117,14 @@ public struct BubbleFeed {
         public let key: Key
         public fileprivate(set) var opacity = 1.0
         public fileprivate(set) var text = "" // only the text already revealed on screen
+        public fileprivate(set) var content: BubbleText
         fileprivate var target: [Character], count = 0, complete: Bool, instant: Bool
         fileprivate var lastTick: TimeInterval?, credit = 0.0, holdFrom: TimeInterval?
         fileprivate var finishedTyping: Bool { complete && count == target.count }
-        fileprivate mutating func revise(_ targetText: String, done: Bool) {
-            let new = Array(targetText)
-            guard new != target || complete != done else { return }
+        fileprivate mutating func revise(_ content: BubbleText, done: Bool) {
+            guard self.content != content || complete != done else { return }
+            let new = Array(content.string)
+            self.content = content
             // A final authoritative correction may replace characters already presented.
             if !new.starts(with: target.prefix(count)) {
                 let keep = zip(new, target.prefix(count)).prefix(while: { $0.0 == $0.1 }).count
@@ -146,14 +148,33 @@ public struct BubbleFeed {
     private var lastParagraphEnd: (key: Key, time: TimeInterval)?
     public private(set) var visible: [Item] = [] // oldest first
     private var waiting: [Item] = [], knownCounts: [UUID: Int] = [:], finalized: [UUID] = []
+    private struct MarkdownSnapshot {
+        let source: String
+        let parsed: [String: BubbleText]
+    }
+    private var openMarkdown: [UUID: MarkdownSnapshot] = [:]
     public init() {}
     public var hasWork: Bool { !visible.isEmpty || !waiting.isEmpty }
     public func contains(_ message: UUID) -> Bool {
         visible.contains { $0.key.message == message } || waiting.contains { $0.key.message == message }
     }
-    public mutating func update(_ message: UUID, text: String, final: Bool, now: TimeInterval, instant: Bool = false) {
+    public mutating func update(_ message: UUID, text: String, final: Bool, now: TimeInterval, instant: Bool = false, markdown: Bool = false) {
         guard !finalized.contains(message) else { return }
-        let pieces = Self.parts(text, final: final), oldCount = knownCounts[message] ?? 0
+        let previous = openMarkdown[message]
+        if markdown && !final && previous?.source == text { return }
+        let parts = Self.parts(text, final: final, isolateFences: markdown)
+        var pieces: [(BubbleText, Bool)] = []
+        if markdown {
+            // Parse completed blocks only. Never put unfinished markup on the typing clock.
+            var parsed: [String: BubbleText] = [:]
+            for (source, done) in parts where done {
+                let value = parsed[source] ?? previous?.parsed[source] ?? BubbleText.markdown(source)
+                parsed[source] = value
+                if !value.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { pieces.append((value, true)) }
+            }
+            openMarkdown[message] = final ? nil : MarkdownSnapshot(source: text, parsed: parsed)
+        } else { pieces = parts.map { (BubbleText(plain: $0.0), $0.1) } }
+        let oldCount = knownCounts[message] ?? 0
         func revise(_ items: inout [Item]) {
             items.removeAll { $0.key.message == message && $0.key.index >= pieces.count }
             for i in items.indices where items[i].key.message == message {
@@ -162,7 +183,7 @@ public struct BubbleFeed {
         }
         revise(&visible); revise(&waiting)
         for (i, p) in pieces.enumerated() where i >= oldCount {
-            let item = Item(key: Key(message: message, index: i), target: Array(p.0), complete: p.1, instant: instant)
+            let item = Item(key: Key(message: message, index: i), content: p.0, target: Array(p.0.string), complete: p.1, instant: instant)
             if instant { waiting.insert(item, at: 0) } else { waiting.append(item) }
         }
         if final {
@@ -171,6 +192,9 @@ public struct BubbleFeed {
         } else { knownCounts[message] = pieces.count }
     }
     public mutating func finishOpen(now: TimeInterval) {
+        for (id, snapshot) in openMarkdown {
+            update(id, text: snapshot.source, final: true, now: now, markdown: true)
+        }
         for i in visible.indices { visible[i].complete = true }
         for i in waiting.indices { waiting[i].complete = true }; knownCounts.removeAll()
     }
@@ -198,7 +222,7 @@ public struct BubbleFeed {
     }
     /// Markdown paragraphs use blank lines, not punctuation, soft line breaks, or a character limit.
     /// Preserve blank lines inside fenced code and treat Unicode paragraph separators as explicit breaks.
-    static func parts(_ text: String, final: Bool) -> [(String, Bool)] {
+    static func parts(_ text: String, final: Bool, isolateFences: Bool = false) -> [(String, Bool)] {
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").replacingOccurrences(of: "\u{2029}", with: "\n\n")
         let lines = normalized.components(separatedBy: "\n")
         var parts: [(String, Bool)] = [], buffer: [String] = []; var fence: (Character, Int)?
@@ -209,11 +233,22 @@ public struct BubbleFeed {
         for (i, line) in lines.enumerated() {
             let trim = line.trimmingCharacters(in: .whitespaces)
             if trim.isEmpty, fence == nil { if i < lines.count - 1 { flush(true) }; continue }
+            let endedLine = i < lines.count - 1 || final
+            let fenceIndent = line.prefix(while: { $0.isWhitespace })
+            if let char = trim.first, char == "`" || char == "~",
+               !isolateFences || (endedLine && fenceIndent.count <= 3 && !fenceIndent.contains("\t")) {
+                let n = trim.prefix(while: { $0 == char }).count
+                if let f = fence {
+                    if char == f.0 && n >= f.1 && n == trim.count {
+                        fence = nil
+                        if isolateFences { buffer.append(line); flush(true); continue }
+                    }
+                } else if n >= 3, !isolateFences || char == "~" || !trim.dropFirst(n).contains("`") {
+                    if isolateFences { flush(true) }
+                    fence = (char, n)
+                }
+            }
             buffer.append(line)
-            guard let char = trim.first, char == "`" || char == "~" else { continue }
-            let n = trim.prefix(while: { $0 == char }).count
-            if let f = fence { if char == f.0 && n >= f.1 && n == trim.count { fence = nil } }
-            else if n >= 3 { fence = (char, n) }
         }
         flush(final); return parts
     }
