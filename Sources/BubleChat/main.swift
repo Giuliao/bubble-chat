@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let session = ChatSession()
     var panel: ChatPanel!, statusItem: NSStatusItem!
     private let statusMenu = NSMenu()
+    private var statusMenuPresentation: AnyObject?
     private var quitting = false
     lazy var log = DiagnosticLog(root: session.root)
     lazy var prefs = BubblePreferences(root: session.root)
@@ -117,7 +118,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         statusItem.button?.imagePosition = .imageOnly
         statusItem.button?.image?.isTemplate = true
-        StatusMenuPlacement.attach(actions, to: statusItem)
+        configureStatusMenu(actions)
+
         let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let minimum = ChatWindowSizing.minimum
         panel = ChatPanel(contentRect: NSRect(x: max(screen.minX, screen.maxX - minimum.width - 22), y: screen.minY + 22, width: minimum.width, height: minimum.height), styleMask: [.borderless, .resizable], backing: .buffered, defer: false)
@@ -138,6 +140,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             ForegroundTitleReader.requestAuthorization()
         }
     }
+    private func configureStatusMenu(_ menu: NSMenu) {
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, *) {
+            let presentation = ExpandedStatusMenu(menu: menu) { [log] event in log.note("status_menu \(event)") }
+            presentation.install(on: statusItem)
+            statusMenuPresentation = presentation
+            log.note("status_menu mode=expanded_interface")
+            return
+        }
+        #endif
+        StatusMenuPlacement.attach(menu, to: statusItem)
+        log.note("status_menu mode=native")
+    }
+
     func show() {
         NSApp.activate(ignoringOtherApps: true); panel.alphaValue = 0; panel.makeKeyAndOrderFront(nil)
         NSAnimationContext.runAnimationGroup { context in context.duration = 0.15; panel.animator().alphaValue = 1 }

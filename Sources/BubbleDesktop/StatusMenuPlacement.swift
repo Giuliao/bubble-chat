@@ -8,6 +8,17 @@ public enum StatusMenuPlacement {
         item.menu = menu
     }
 
+    static func overlayFrame(icon: CGRect, click: CGPoint?, size: CGSize, screen: CGRect, usable: CGRect) -> CGRect {
+        let hit = click.flatMap { screen.contains($0) && !icon.insetBy(dx: -2, dy: -2).contains($0) ? $0 : nil }
+        let centerX = hit?.x ?? icon.midX
+        let top = hit.map { $0.y - max(8, icon.height / 2) } ?? icon.minY
+        let left = min(max(centerX - size.width / 2, usable.minX + 4), usable.maxX - size.width - 4)
+        // In full screen visibleFrame may include the auto-hidden menu bar, or
+        // reserve its height even after it animates away. Stay below the icon in both cases.
+        let y = max(usable.minY + 4, min(top - 4, usable.maxY - 4) - size.height)
+        return CGRect(origin: CGPoint(x: left, y: y), size: size)
+    }
+
     @MainActor static func prepare(_ menu: NSMenu) {
         let font = menu.font ?? NSFont.menuFont(ofSize: 0)
         let widest = menu.items.map { ($0.title as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
