@@ -19,6 +19,22 @@ struct ActivityHistoryTests {
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("sessions").path))
     }
 
+    @MainActor @Test func legacyHistoryRemainsUnlinkedAndNewMessagesKeepTheirSession() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("activity-history.json")
+        let legacy = #"[{"id":"31008057-75BA-4D53-AC24-B6BA77F3B174","date":0,"source":"conversation","text":"旧推送"}]"#
+        try Data(legacy.utf8).write(to: file)
+        let history = ActivityHistory(root: root), id = UUID()
+        #expect(history.messages.first?.sessionName == nil)
+        #expect(try Data(contentsOf: file) == Data(legacy.utf8))
+        history.record("新推送", source: .monitor, id: id, sessionName: "saved.jsonl")
+        let restored = ActivityHistory(root: root).messages
+        #expect(restored.count == 2 && restored.first?.sessionName == nil)
+        #expect(restored.last?.id == id && restored.last?.sessionName == "saved.jsonl")
+    }
+
     @MainActor @Test func corruptHistoryRemainsIntact() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -293,7 +293,7 @@ struct CompanionSettings: View {
             Text("抽中后随机等 12–60 秒，继续把常规应用切换串进同一段上下文，不重新抽签。开始手动聊天、休眠或进入排除的应用时取消。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Toggle("允许 pi 主动发起闲聊", isOn: $companion.options.usePi)
-            Text("用行为线索找一个能接着聊的话题，而不是点评操作。线索不足就安静，关闭后不会用本地固定话术代替。可在「主动消息」选择「接着聊」。")
+            Text("用行为线索找一个能接着聊的话题，而不是点评操作。线索不足就安静，关闭后不会用本地固定话术代替。新推送入当前会话后可以直接语音接话；旧消息仍可在「主动消息」里选中引用。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Toggle("学习常用应用类别的切换组合", isOn: $companion.options.learnHabits)

@@ -21,6 +21,20 @@ final class Composer: ObservableObject {
     @Published var text = ""
     @Published var showingActivity = false
     @Published var replyingTo: ActivityMessage?
+    @Published var showingSessions = false
+    private var activeFile: URL?
+    private var drafts: [URL: (text: String, quote: ActivityMessage?)] = [:]
+
+    func useSession(_ file: URL?) {
+        guard file != activeFile else { return }
+        if let activeFile {
+            if text.isEmpty && replyingTo == nil { drafts.removeValue(forKey: activeFile) }
+            else { drafts[activeFile] = (text, replyingTo) }
+        }
+        activeFile = file
+        let draft = file.flatMap { drafts[$0] }
+        text = draft?.text ?? ""; replyingTo = draft?.quote
+    }
 }
 
 struct ChatOverlay: View {
@@ -53,7 +67,11 @@ struct ChatOverlay: View {
             }.frame(maxWidth: .infinity).overlay(DragStrip()).overlay(alignment: .trailing) {
                 HStack(spacing: 14) {
                     Button(action: settings) { Image(systemName: "gearshape") }.help("设置").accessibilityLabel("设置")
-                    Button { chat.newSession() } label: { Image(systemName: "square.and.pencil") }.disabled(chat.phase != .ready).help("新对话（保留原会话文件）").accessibilityLabel("新对话")
+                    Button { composer.showingSessions.toggle() } label: { Image(systemName: "clock.arrow.circlepath") }
+                        .help("会话：查看历史或开启新对话").accessibilityLabel("会话")
+                        .popover(isPresented: $composer.showingSessions, arrowEdge: .top) {
+                            ConversationHistory(chat: chat) { composer.showingSessions = false; composer.showingActivity = false }
+                        }
                     Button(action: close) { Image(systemName: "xmark") }.help("关闭聊天窗口 (⌘W)").accessibilityLabel("关闭聊天窗口")
                 }.buttonStyle(.plain)
             }.padding(.horizontal, 16).frame(height: 44)
@@ -78,6 +96,8 @@ struct ChatOverlay: View {
             }
         }
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.primary.opacity(0.13), lineWidth: 1))
+        .onAppear { composer.useSession(chat.currentSessionFile) }
+        .onChange(of: chat.currentSessionFile) { composer.useSession($0) }
     }
 
     @ViewBuilder private var conversationPage: some View {
@@ -92,7 +112,8 @@ struct ChatOverlay: View {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             ForEach(chat.lines) { line in
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(line.role == "user" ? "你" : "PI").font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(line.role == "user" ? .secondary : mint)
+                                    Text(line.source == .monitor ? "提醒" : line.source == .conversation ? "主动消息" : line.role == "user" ? "你" : "PI")
+                                        .font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(line.role == "user" ? .secondary : mint)
                                     if let quote = line.quote {
                                         Label { Text(verbatim: quote).lineLimit(2) } icon: { Image(systemName: "quote.opening") }
                                             .font(.caption).foregroundStyle(.secondary)
@@ -150,7 +171,9 @@ struct ChatOverlay: View {
                                     Text(message.source == .monitor ? "提醒" : "PI").foregroundStyle(mint)
                                     Spacer()
                                     Text(message.date, format: .dateTime.month().day().hour().minute()).foregroundStyle(.secondary)
-                                    if message.source == .conversation {
+                                    if message.sessionName != nil {
+                                        Text("已入会话").foregroundStyle(.secondary)
+                                    } else if message.source == .conversation {
                                         Button("接着聊") {
                                             composer.replyingTo = message
                                             composer.showingActivity = false

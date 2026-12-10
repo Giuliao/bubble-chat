@@ -26,6 +26,11 @@ class Model(BaseHTTPRequestHandler):
                 chunks = ('我更喜欢解释缘由的，', '过几个月回来看还知道自己为什么这么写。')
             else:
                 chunks = ('引用', '不匹配')
+        elif '语音接天气-demo' in prompt:
+            prior = request['messages'][:-1]
+            pushes = [m for m in prior if '测试提醒：预计降温十度。' in str(m)]
+            isolated = '日志专用秘密-demo' not in str(prior)
+            chunks = ('看到提醒，', '建议带外套。') if len(pushes) == 1 and isolated else ('缺少提醒，', '无法接话。')
         elif '可用的具体线索' in prompt:
             chunks = ('从别的窗口转到浏览器，', '是要查东西，还是单纯换个脑子？') if 'quality-reject-demo' in prompt else ('我还挺喜欢那种只解释“为什么”的代码注释。', '你喜欢哪种注释？')
         else:

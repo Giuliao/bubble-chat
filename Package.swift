@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS(.v13)],
     products: [.executable(name: "BubleChat", targets: ["BubleChat"])],
     targets: [
-        .target(name: "ChatCore"),
+        .target(name: "ChatCore", resources: [.copy("Resources/buble-session.ts")]),
         .target(name: "BubbleDesktop", dependencies: ["ChatCore"]),
         .executableTarget(name: "BubleChat", dependencies: ["ChatCore", "BubbleDesktop"]),
         .testTarget(name: "ChatCoreTests", dependencies: ["ChatCore", "BubbleDesktop"])

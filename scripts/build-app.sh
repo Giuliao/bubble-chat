@@ -12,6 +12,7 @@ mkdir "$icon_tmp/BubleChat.iconset"
 swift scripts/render-icon.swift Assets/BubbleArtwork.png "$icon_tmp/BubleChat.iconset"
 iconutil -c icns "$icon_tmp/BubleChat.iconset" -o "$icon_tmp/BubleChat.icns"
 cp "$icon_tmp/BubleChat.icns" "$app/Contents/Resources/BubleChat.icns"
+cp Sources/ChatCore/Resources/buble-session.ts "$app/Contents/Resources/buble-session.ts"
 rm -rf "$icon_tmp"
 trap - EXIT
 # Replace the file rather than truncating the executable of a running instance.

@@ -27,6 +27,14 @@ public final class ChatSession: ObservableObject {
     }
     public let root: URL
     private let environment: [String: String]
+    public var archive: SessionArchive { SessionArchive(root: root) }
+    @Published public private(set) var currentSessionFile: URL?
+    @Published public private(set) var managingDelivery = false
+    public var canChangeSession: Bool { phase == .ready && !managingDelivery }
+    private struct Delivery { let line: ChatLine; let complete: (Bool) -> Void }
+    private var deliveries: [Delivery] = [], inFlight: Delivery?, receivedDelivery = false
+    private var bridgeToken = "", bridgeReady = false
+    private var deferredPrompt: (line: ChatLine, wire: String)?
     private var child: PiChild?, generation = UUID(), pending = [String: String]()
     private var blocks = [Int: String](), activeRow: Int?, shutdownCallback: (() -> Void)?
     public init(root: URL = Configuration.defaultRoot, environment: [String: String] = ProcessInfo.processInfo.environment) {
@@ -37,30 +45,43 @@ public final class ChatSession: ObservableObject {
         guard phase == .offline else { return }
         generation = UUID(); let key = generation
         pending.removeAll(); notice = nil; phase = .connecting; activeRow = nil; blocks.removeAll()
+        bridgeReady = false; bridgeToken = UUID().uuidString
         do {
             let config = try Configuration.prepare(at: root)
-            let peer = try PiChild(config.launch(root: root, environment: environment))
+            let target: URL
+            if let saved = archive.savedActive() { target = saved }
+            else if let first = try archive.list().first { target = first.file }
+            else { target = try archive.makeEmpty() }
+            let peer = try PiChild(config.launch(root: root, environment: environment, sessionFile: target, bridgeToken: bridgeToken))
             try peer.start(record: { [weak self] event in
                 guard let self, self.generation == key else { return }; self.receive(event)
             }, failure: { [weak self] text in
                 guard let self, self.generation == key else { return }; self.fail(text)
             }, exit: { [weak self] note in
                 guard let self, self.generation == key else { return }
-                self.child = nil; self.phase = .offline
+                self.child = nil; self.resetDeliveryConnection(); self.phase = .offline
                 if let done = self.shutdownCallback { self.shutdownCallback = nil; done() } else { self.notice = note }
             })
-            child = peer; command("get_messages")
+            child = peer; command("get_commands")
         } catch { fail(error.localizedDescription) }
     }
+    private func resetDeliveryConnection() {
+        // An in-flight write may already have reached pi. Never resend it blindly.
+        bridgeReady = false
+        let undelivered = (inFlight.map { [$0] } ?? []) + deliveries
+        inFlight = nil; deliveries.removeAll(); receivedDelivery = false; managingDelivery = false
+        deferredPrompt = nil
+        undelivered.forEach { $0.complete(false) }
+    }
     private func fail(_ text: String) {
-        generation = UUID(); child?.close(); child = nil; phase = .offline; notice = text
+        generation = UUID(); child?.close(); child = nil; resetDeliveryConnection(); phase = .offline; notice = text
         let done = shutdownCallback; shutdownCallback = nil; done?()
     }
-    private func command(_ name: String, message: String? = nil) {
+    private func command(_ name: String, fields: Object = [:], tracking: String? = nil) {
         guard let child else { return }
         let id = UUID().uuidString, key = generation
-        var obj: Object = ["id": id, "type": name]; if let message { obj["message"] = message }
-        pending[id] = name
+        var obj = fields; obj["id"] = id; obj["type"] = name
+        pending[id] = tracking ?? name
         do { try child.send(obj) { [weak self] text in if self?.generation == key { self?.fail(text) } } }
         catch { fail(error.localizedDescription); return }
         // These are acknowledgments, not deadlines for model generation.
@@ -71,15 +92,75 @@ public final class ChatSession: ObservableObject {
     }
     @discardableResult public func send(_ input: String, replyingTo message: ActivityMessage? = nil) -> Bool {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard phase == .ready, child != nil, !text.isEmpty else { return false }
+        guard phase == .ready, child != nil, deferredPrompt == nil, !text.isEmpty else { return false }
         let quote = message.flatMap { $0.source == .conversation ? String($0.text.prefix(120)) : nil }
         let wire = ChatLine.userPrompt(text, quote: quote)
-        progress = "等待模型"; lastIssue = nil; lastStatus = nil; receivedText = false
-        lines.append(ChatLine("user", text, quote: quote)); phase = .generating; notice = nil; command("prompt", message: wire)
+        let line = ChatLine("user", text, quote: quote)
+        if managingDelivery { deferredPrompt = (line, wire) }
+        else { sendPrompt(line, wire: wire) }
         return true
     }
+    private func sendPrompt(_ line: ChatLine, wire: String) {
+        progress = "等待模型"; lastIssue = nil; lastStatus = nil; receivedText = false
+        lines.append(line); phase = .generating; notice = nil
+        command("prompt", fields: ["message": wire])
+    }
     public func abort() { guard phase == .generating else { return }; phase = .stopping; command("abort") }
-    public func newSession() { guard phase == .ready else { return }; phase = .connecting; notice = nil; command("new_session") }
+
+    public func newSession() {
+        guard canChangeSession else { return }
+        do { try switchTo(archive.makeEmpty()) }
+        catch { notice = "无法新建会话：\(error.localizedDescription)" }
+    }
+    public func resume(_ conversation: SavedConversation) {
+        guard canChangeSession else { return }
+        do { try switchTo(conversation.file) }
+        catch { notice = "无法切换会话：\(error.localizedDescription)" }
+    }
+    private func switchTo(_ file: URL) throws {
+        guard let target = archive.validFile(file) else { throw ChatFailure("会话文件不可用。") }
+        guard target != currentSessionFile else { return }
+        phase = .connecting; notice = nil
+        command("switch_session", fields: ["sessionPath": target.path])
+    }
+
+    /// Calls completion once; only pi-confirmed deliveries are part of the model context.
+    public func recordDelivery(_ text: String, source: ActivityMessage.Source, id: UUID, completion: @escaping (Bool) -> Void) {
+        let body = String(text.prefix(2_000)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard bridgeReady, phase != .offline, phase != .connecting, child != nil, !body.isEmpty,
+              deliveries.count < 12 else { completion(false); return }
+        deliveries.append(Delivery(line: ChatLine("assistant", body, source: source, id: id), complete: completion))
+        pumpDeliveries()
+    }
+    private func pumpDeliveries() {
+        guard phase == .ready, inFlight == nil else { return }
+        guard !deliveries.isEmpty else {
+            if let prompt = deferredPrompt {
+                deferredPrompt = nil; sendPrompt(prompt.line, wire: prompt.wire)
+            }
+            managingDelivery = false
+            return
+        }
+        managingDelivery = true
+        let delivery = deliveries.removeFirst(); inFlight = delivery; receivedDelivery = false
+        guard let source = delivery.line.source else { finishDelivery(false); return }
+        let payload: Object = ["token": bridgeToken, "id": delivery.line.id.uuidString, "source": source.rawValue, "text": delivery.line.text]
+        guard let json = try? JSONSerialization.data(withJSONObject: payload) else { finishDelivery(false); return }
+        command("prompt", fields: ["message": "/buble-record-delivery " + String(decoding: json, as: UTF8.self)], tracking: "record_delivery")
+    }
+    private func finishDelivery(_ success: Bool) {
+        guard let delivery = inFlight else { return }
+        inFlight = nil; receivedDelivery = false
+        if success { lines.append(delivery.line) }
+        delivery.complete(success)
+        pumpDeliveries()
+    }
+    private func resumeMessaging() {
+        // Lock out a switch before observers see ready if deliveries are waiting.
+        if !deliveries.isEmpty { managingDelivery = true }
+        phase = .ready
+        pumpDeliveries()
+    }
     public func close(_ completion: @escaping () -> Void) {
         guard let child else { completion(); return }
         shutdownCallback = completion; child.close()
@@ -98,21 +179,42 @@ public final class ChatSession: ObservableObject {
             guard let name = pending.removeValue(forKey: id) else { return }
             if !ok {
                 let reason = error ?? "pi 拒绝了 \(name)。"
-                if name == "get_messages" { fail(reason) }
-                else { notice = reason; phase = name == "abort" ? .generating : .ready }
+                switch name {
+                case "record_delivery": finishDelivery(false)
+                case "get_commands": bridgeReady = false; command("get_state")
+                case "get_messages", "get_state": fail(reason)
+                case "switch_session": notice = "未能切换会话。"; command("get_commands")
+                case "abort": notice = reason; phase = .generating
+                default: notice = reason; resumeMessaging()
+                }
                 return
             }
             switch name {
+            case "get_commands":
+                bridgeReady = (data["commands"] as? [Object] ?? []).contains {
+                    $0["name"] as? String == "buble-record-delivery" && $0["source"] as? String == "extension"
+                }
+                command("get_state")
+            case "get_state":
+                guard let path = data["sessionFile"] as? String,
+                      let file = archive.validFile(URL(fileURLWithPath: path)) else { fail("pi 没有打开有效的 Buble Chat 会话。"); return }
+                currentSessionFile = file
+                do { try archive.remember(file) }
+                catch { notice = "无法保存当前会话位置，重启后可能需要手动切回。" }
+                activeRow = nil; blocks.removeAll(); command("get_messages")
             case "get_messages":
-                lines = (data["messages"] as? [Object] ?? []).compactMap { message in
-                    guard let role = message["role"] as? String, ["user", "assistant"].contains(role) else { return nil }
-                    let text = textContent(message); return text.isEmpty ? nil : ChatLine.restored(role, text)
-                }; phase = .ready
-            case "new_session": if data["cancelled"] as? Bool != true { lines = [] }; phase = .ready
-            case "prompt": if data["disposition"] as? String == "handled" { phase = .ready }
-            case "abort": if phase == .stopping { phase = .ready; notice = "已停止生成。" }
+                lines = (data["messages"] as? [Object] ?? []).compactMap(ChatLine.fromPi)
+                resumeMessaging()
+            case "switch_session":
+                if data["cancelled"] as? Bool == true { notice = "会话切换已取消。" }
+                command("get_commands")
+            case "record_delivery": finishDelivery(receivedDelivery && data["disposition"] as? String == "handled")
+            case "prompt": if data["disposition"] as? String == "handled" { resumeMessaging() }
+            case "abort": if phase == .stopping { notice = "已停止生成。"; resumeMessaging() }
             default: break
             }
+        case let .delivery(line):
+            if inFlight?.line == line { receivedDelivery = true }
         case .start: blocks = [:]; activeRow = nil // retain the previous failure during backoff until real output arrives
         case let .delta(i, part): blocks[i, default: ""] += part; render(blocks.keys.sorted().compactMap { blocks[$0] }.joined(separator: "\n"))
         case let .blockEnd(i, text): blocks[i] = text; render(blocks.keys.sorted().compactMap { blocks[$0] }.joined(separator: "\n"))
@@ -131,7 +233,7 @@ public final class ChatSession: ObservableObject {
             if aborted || phase == .stopping { notice = "已停止生成。" }
             else if let cause = lastIssue { warn("\(cause)。本次未完成，请稍后重试或换一个可用模型。") }
             else if !receivedText && phase == .generating { warn("本次请求已结束，但模型没有返回可显示的文字。") }
-            phase = .ready
+            if phase == .generating || phase == .stopping { resumeMessaging() }
         case .ignored: break
         }
     }

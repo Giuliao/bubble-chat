@@ -1,0 +1,75 @@
+import Foundation
+
+public struct SavedConversation: Identifiable, Hashable, Sendable {
+    public var id: URL { file }
+    public let file: URL
+    public let updatedAt: Date
+}
+
+/// Lists and previews only files in this application's own session directory. Pi owns the JSONL data.
+public struct SessionArchive: Sendable {
+    private let root: URL
+    private var directory: URL { root.appendingPathComponent("sessions") }
+    private var receipt: URL { root.appendingPathComponent("active-session.json") }
+    public init(root: URL) { self.root = root }
+
+    func validFile(_ file: URL) -> URL? {
+        let dir = directory.resolvingSymlinksInPath().standardizedFileURL
+        let candidate = file.standardizedFileURL
+        guard candidate.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == dir.path,
+              candidate.pathExtension == "jsonl",
+              let values = try? candidate.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
+        return dir.appendingPathComponent(candidate.lastPathComponent)
+    }
+    func savedActive() -> URL? {
+        guard let data = try? Data(contentsOf: receipt), let name = try? JSONDecoder().decode(String.self, from: data),
+              name == URL(fileURLWithPath: name).lastPathComponent else { return nil }
+        return validFile(directory.appendingPathComponent(name))
+    }
+    func remember(_ file: URL) throws {
+        guard let valid = validFile(file) else { throw ChatFailure("会话文件不可用。") }
+        try JSONEncoder().encode(valid.lastPathComponent).write(to: receipt, options: .atomic)
+    }
+    func makeEmpty() throws -> URL {
+        let file = directory.appendingPathComponent("\(UUID().uuidString.lowercased()).jsonl")
+        // Pi initializes its own header for an explicitly opened empty file.
+        try Data().write(to: file, options: .withoutOverwriting)
+        return file
+    }
+    public func list() throws -> [SavedConversation] {
+        try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles)
+            .compactMap { file in
+                guard let file = validFile(file) else { return nil }
+                let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return SavedConversation(file: file, updatedAt: date)
+            }.sorted { $0.updatedAt == $1.updatedAt ? $0.file.path < $1.file.path : $0.updatedAt > $1.updatedAt }
+    }
+    public func preview(_ conversation: SavedConversation) throws -> [ChatLine] {
+        guard let file = validFile(conversation.file) else { throw ChatFailure("会话文件不可用。") }
+        let data = try Data(contentsOf: file, options: .mappedIfSafe)
+        if data.isEmpty { return [] }
+        let records = data.split(separator: 10).compactMap { try? JSONSerialization.jsonObject(with: Data($0)) as? Object }
+        guard records.first?["type"] as? String == "session" else { throw ChatFailure("无法识别这个 pi 会话文件。") }
+        let entries = Array(records.dropFirst())
+        var byID: [String: Object] = [:]
+        for entry in entries { if let id = entry["id"] as? String { byID[id] = entry } }
+        var branch: [Object] = []
+        if let leaf = entries.last?["id"] as? String {
+            var key: String? = leaf, seen = Set<String>()
+            while let id = key, let entry = byID[id], seen.insert(id).inserted {
+                branch.append(entry); key = entry["parentId"] as? String
+            }
+            branch.reverse()
+        } else { branch = entries }
+        return branch.compactMap { entry in
+            switch entry["type"] as? String {
+            case "message": return (entry["message"] as? Object).flatMap(ChatLine.fromPi)
+            case "custom_message":
+                var message = entry; message["role"] = "custom"
+                return ChatLine.fromPi(message)
+            default: return nil
+            }
+        }
+    }
+}

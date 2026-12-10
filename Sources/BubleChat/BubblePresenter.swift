@@ -88,6 +88,11 @@ final class BubblePresenter {
             guard let self, phase == .ready || phase == .offline else { return }
             self.flush(); self.feed.finishOpen(now: self.clock); self.wake()
         }.store(in: &tokens)
+        session.$currentSessionFile.removeDuplicates().dropFirst().sink { [weak self] _ in
+            guard let self else { return }
+            self.latest = nil; self.feed = BubbleFeed(); self.traced.removeAll(); self.noScreenReported.removeAll()
+            self.draw()
+        }.store(in: &tokens)
         prefs.$value.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.draw() } }.store(in: &tokens)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification).sink { [weak self] _ in self?.draw() }.store(in: &tokens)
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)

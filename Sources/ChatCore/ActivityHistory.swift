@@ -7,9 +7,10 @@ public struct ActivityMessage: Identifiable, Codable, Equatable {
     public let date: Date
     public let source: Source
     public let text: String
+    public var sessionName: String? = nil
 }
 
-/// Local record of proactive messages. Only an explicitly selected conversation message can be quoted on send.
+/// Local index of delivered proactive messages. Older entries may not belong to a session.
 @MainActor public final class ActivityHistory: ObservableObject {
     public static let capacity = 200
     @Published public private(set) var messages: [ActivityMessage] = []
@@ -30,10 +31,11 @@ public struct ActivityMessage: Identifiable, Codable, Equatable {
     }
 
     public enum RecordResult: String { case ignored, memoryOnly = "memory_only", saved }
-    @discardableResult public func record(_ raw: String, source: ActivityMessage.Source, at date: Date = Date()) -> RecordResult {
+    @discardableResult public func record(_ raw: String, source: ActivityMessage.Source, at date: Date = Date(),
+                                          id: UUID = UUID(), sessionName: String? = nil) -> RecordResult {
         let text = String(raw.prefix(2_000)).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return .ignored }
-        messages.append(ActivityMessage(id: UUID(), date: date, source: source, text: text))
+        messages.append(ActivityMessage(id: id, date: date, source: source, text: text, sessionName: sessionName))
         if messages.count > Self.capacity { messages.removeFirst(messages.count - Self.capacity) }
         guard canWrite else { return .memoryOnly }
         do {

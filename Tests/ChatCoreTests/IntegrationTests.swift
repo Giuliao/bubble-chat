@@ -138,6 +138,61 @@ struct IntegrationTests {
         #expect(chat.lines.dropLast().last?.text == confirmed)
         #expect(voicePackets == ["气泡就绪"])
         #expect(activity.messages.count == 2)
+        let active = try #require(chat.currentSessionFile)
+        let beforeDiagnostic = try Data(contentsOf: active)
+        adviserFinished = false
+        #expect(advisor.request(prompt: "日志专用秘密-demo") { _ in adviserFinished = true })
+        try await wait("隔离诊断") { adviserFinished }
+        #expect(try Data(contentsOf: active) == beforeDiagnostic)
+        let push = "测试提醒：预计降温十度。"
+        let deliveryID = UUID()
+        var recorded: Bool?
+        let packetCount = voicePackets.count
+        chat.recordDelivery(push, source: .monitor, id: deliveryID) { recorded = $0 }
+        // Enter may arrive before the context append is acknowledged.
+        #expect(chat.send("语音接天气-demo"))
+        try await wait("主动消息与语音接话") { recorded != nil && chat.phase == .ready && !chat.managingDelivery }
+        #expect(recorded == true)
+        #expect(chat.lines.suffix(3).map(\.text) == [push, "语音接天气-demo", "看到提醒，建议带外套。"])
+        #expect(voicePackets.count == packetCount + 1)
+
+        let archive = chat.archive
+        let entries = try archive.list()
+        let prior = try #require(entries.first { $0.file != active })
+        let current = try #require(entries.first { $0.file == active })
+        let beforePreview = try Data(contentsOf: prior.file)
+        let preview = try archive.preview(prior)
+        #expect(preview.first?.text == "hello 🫧\nsecond line")
+        #expect(chat.currentSessionFile == active && chat.lines.last?.text == "看到提醒，建议带外套。")
+        #expect(try Data(contentsOf: prior.file) == beforePreview)
+        chat.resume(prior)
+        try await wait("切回旧会话") { chat.phase == .ready && chat.currentSessionFile == prior.file }
+        #expect(!chat.lines.contains { $0.id == deliveryID })
+        #expect(chat.send("语音接天气-demo"))
+        try await wait("会话隔离") { chat.phase == .ready }
+        #expect(chat.lines.last?.text == "缺少提醒，无法接话。")
+        chat.resume(current)
+        try await wait("恢复主动消息会话") { chat.phase == .ready && chat.currentSessionFile == active }
+        #expect(chat.lines.contains { $0.id == deliveryID && $0.source == .monitor })
+        // The older selected session must reopen even though the other file is newer.
+        stopped = false; chat.close { stopped = true }; try await wait("退出") { stopped }
+        chat = ChatSession(root: root, environment: env)
+        chat.connect(); try await wait("按上次选择恢复") { chat.phase == .ready && chat.currentSessionFile == active }
+        #expect(chat.lines.filter { $0.id == deliveryID }.count == 1)
+        chat.newSession(); try await wait("新建空会话") { chat.phase == .ready && chat.currentSessionFile != active }
+        let emptyFile = try #require(chat.currentSessionFile)
+        stopped = false; chat.close { stopped = true }; try await wait("退出空会话") { stopped }
+        chat = ChatSession(root: root, environment: env)
+        chat.connect(); try await wait("恢复空会话") { chat.phase == .ready && chat.currentSessionFile == emptyFile }
+        #expect(chat.lines.isEmpty)
+        var firstPush: Bool?
+        chat.recordDelivery(push, source: .monitor, id: UUID()) { firstPush = $0 }
+        try await wait("没有用户消息时保存推送") { firstPush != nil }
+        #expect(firstPush == true)
         stopped = false; chat.close { stopped = true }; try await wait("清理子进程") { stopped }
+        chat = ChatSession(root: root, environment: env)
+        chat.connect(); try await wait("重启后恢复只有推送的会话") { chat.phase == .ready && chat.currentSessionFile == emptyFile }
+        #expect(chat.lines.map(\.text) == [push])
+        stopped = false; chat.close { stopped = true }; try await wait("再次清理子进程") { stopped }
     }
 }

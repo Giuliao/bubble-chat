@@ -28,9 +28,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     lazy var companion = Companion(chat: session, log: log, show: { [weak self] in self?.deliver($0, from: .conversation, trace: $1) },
                                   preview: { [weak self] in self?.bubbles.showMonitorAlert($0, trace: $1) })
     private func deliver(_ text: String, from source: ActivityMessage.Source, trace: String) {
-        let result = activity.record(text, source: source)
-        log.note("delivery id=\(trace) source=\(source.rawValue) history=\(result.rawValue)")
-        bubbles.showMonitorAlert(text, trace: trace)
+        let id = UUID()
+        let date = Date()
+        session.recordDelivery(text, source: source, id: id) { [weak self] recorded in
+            guard let self, !self.quitting else { return }
+            let sessionName = recorded ? self.session.currentSessionFile?.lastPathComponent : nil
+            let result = self.activity.record(text, source: source, at: date, id: id, sessionName: sessionName)
+            self.log.note("delivery id=\(trace) source=\(source.rawValue) history=\(result.rawValue) session=\(recorded ? "recorded" : "not_recorded")")
+            self.bubbles.showMonitorAlert(text, trace: trace)
+        }
     }
     lazy var selectionReview = SelectionReview(root: session.root)
     private var preferencesWindow: NSWindow?

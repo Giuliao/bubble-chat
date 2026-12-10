@@ -42,6 +42,10 @@ public struct Configuration: Decodable, Equatable {
     }
 
     public func launch(root: URL, environment: [String: String] = ProcessInfo.processInfo.environment, isolatedAdvice: Bool = false) throws -> Process {
+        try launch(root: root, environment: environment, isolatedAdvice: isolatedAdvice, sessionFile: nil, bridgeToken: nil)
+    }
+
+    func launch(root: URL, environment: [String: String], isolatedAdvice: Bool = false, sessionFile: URL?, bridgeToken: String?) throws -> Process {
         let fs = FileManager.default, home = fs.homeDirectoryForCurrentUser.path
         var env = environment
         var dirs = (env["PATH"] ?? "").split(separator: ":").map(String.init).filter { $0.hasPrefix("/") }
@@ -73,8 +77,20 @@ public struct Configuration: Decodable, Equatable {
         proc.currentDirectoryURL = root.appendingPathComponent("workspace", isDirectory: true)
         proc.arguments = ["--mode", "rpc", "--no-tools", "--no-skills", "--no-context-files", "--no-prompt-templates", "--no-approve"]
         if isolatedAdvice { proc.arguments! += ["--no-session"] }
-        else { proc.arguments! += ["--session-dir", root.appendingPathComponent("sessions").path, "--continue"] }
+        else {
+            proc.arguments! += ["--session-dir", root.appendingPathComponent("sessions").path]
+            if let sessionFile { proc.arguments! += ["--session", sessionFile.path] }
+            else { proc.arguments!.append("--continue") }
+        }
         if isolatedAdvice || loadPiExtensions != true { proc.arguments!.append("--no-extensions") }
+        if !isolatedAdvice, let bridgeToken {
+            guard let bridge = Bundle.main.url(forResource: "buble-session", withExtension: "ts")
+                ?? Bundle.module.url(forResource: "buble-session", withExtension: "ts") else {
+                throw ChatFailure("应用缺少 pi 会话桥接资源，请重新构建。")
+            }
+            env["BUBLE_SESSION_BRIDGE_TOKEN"] = bridgeToken; proc.environment = env
+            proc.arguments! += ["--extension", bridge.path]
+        }
         if let model, !model.isEmpty { proc.arguments! += ["--model", model] }
         return proc
     }
