@@ -6,6 +6,7 @@ enum ForegroundTitleReader {
     private static let queue = DispatchQueue(label: "buble.foreground-title", qos: .utility)
     static var authorized: Bool { AXIsProcessTrusted() }
     static func requestAuthorization() {
+        guard !authorized else { return }
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
         _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
     }

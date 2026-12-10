@@ -66,7 +66,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
     func applicationDidFinishLaunching(_ note: Notification) {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
-        log.note("app started version=\(version) accessibility=\(ForegroundTitleReader.authorized)")
+        let trusted = ForegroundTitleReader.authorized
+        let onboarding = AccessibilityOnboarding.startup(root: session.root, trusted: trusted)
+        log.note("app started version=\(version) accessibility=\(trusted)")
+        log.note("app accessibility_onboarding=\(onboarding.rawValue)")
         sessionProbe = session.$phase.removeDuplicates().sink { [log] phase in log.note("chat phase=\(phase)") }
         NSApp.setActivationPolicy(.regular)
         if let icon = NSImage(systemSymbolName: "bubble.left.and.bubble.right.fill", accessibilityDescription: "Buble Chat")?.withSymbolConfiguration(.init(pointSize: 94, weight: .medium)) {
@@ -114,11 +117,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.quitting else { return }
-            if !ForegroundTitleReader.authorized {
-                self.log.note("app accessibility_request_invoked")
-                ForegroundTitleReader.requestAuthorization()
-            }
+            guard let self, !self.quitting, onboarding == .requestOnce, !ForegroundTitleReader.authorized else { return }
+            self.log.note("app accessibility_request_invoked")
+            ForegroundTitleReader.requestAuthorization()
         }
     }
     @objc private func openStatusMenu(_ button: NSStatusBarButton) {
