@@ -17,7 +17,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let session = ChatSession()
     var panel: ChatPanel!, statusItem: NSStatusItem!
     private let statusMenu = NSMenu()
-    private var trackingStatusMenu = false
     private var quitting = false
     lazy var log = DiagnosticLog(root: session.root)
     lazy var prefs = BubblePreferences(root: session.root)
@@ -116,13 +115,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         for (title, selector) in [("显示 / 隐藏聊天", #selector(toggle)), ("设置…", #selector(settings)), ("诊断日志…", #selector(openDiagnostics)), ("打开配置目录", #selector(openConfig)), ("退出 Buble Chat", #selector(quit))] {
             let item = actions.addItem(withTitle: title, action: selector, keyEquivalent: ""); item.target = self
         }
-        _ = StatusMenuPlacement.prepare(statusMenu)
-        if let button = statusItem.button {
-            button.imagePosition = .imageOnly
-            button.image?.isTemplate = true
-            button.target = self; button.action = #selector(openStatusMenu(_:))
-            button.sendAction(on: [.leftMouseDown, .rightMouseDown])
-        }
+        statusItem.button?.imagePosition = .imageOnly
+        statusItem.button?.image?.isTemplate = true
+        StatusMenuPlacement.attach(actions, to: statusItem)
         let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let minimum = ChatWindowSizing.minimum
         panel = ChatPanel(contentRect: NSRect(x: max(screen.minX, screen.maxX - minimum.width - 22), y: screen.minY + 22, width: minimum.width, height: minimum.height), styleMask: [.borderless, .resizable], backing: .buffered, defer: false)
@@ -142,29 +137,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.log.note("app accessibility_request_invoked")
             ForegroundTitleReader.requestAuthorization()
         }
-    }
-    @objc private func openStatusMenu(_ button: NSStatusBarButton) {
-        guard !trackingStatusMenu, let window = button.window else { return }
-        button.layoutSubtreeIfNeeded()
-        let reported = window.convertToScreen(button.convert(button.bounds, to: nil))
-        let event = NSApp.currentEvent
-        let isPress = event?.type == .leftMouseDown || event?.type == .rightMouseDown
-        let pointer = isPress ? NSEvent.mouseLocation : nil
-        var localHit: CGPoint?
-        if isPress, let event, event.window === window {
-            let point = button.convert(event.locationInWindow, from: nil)
-            localHit = CGPoint(x: point.x - button.bounds.minX,
-                               y: button.isFlipped ? button.bounds.maxY - point.y : point.y - button.bounds.minY)
-        }
-        let rect = StatusMenuPlacement.resolveButton(reported: reported, pointer: pointer, localHit: localHit)
-        let displayPoint = pointer ?? CGPoint(x: rect.midX, y: rect.midY)
-        let screen = NSScreen.screens.first { $0.frame.contains(displayPoint) } ?? window.screen
-        guard let screen else { return }
-        let width = StatusMenuPlacement.prepare(statusMenu)
-        let anchor = StatusMenuPlacement.anchor(button: rect, menuWidth: width, usable: screen.visibleFrame, rtl: NSApp.userInterfaceLayoutDirection == .rightToLeft)
-        trackingStatusMenu = true; button.highlight(true)
-        defer { button.highlight(false); trackingStatusMenu = false }
-        statusMenu.popUp(positioning: nil, at: anchor, in: nil)
     }
     func show() {
         NSApp.activate(ignoringOtherApps: true); panel.alphaValue = 0; panel.makeKeyAndOrderFront(nil)
