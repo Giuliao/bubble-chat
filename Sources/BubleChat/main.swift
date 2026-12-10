@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     lazy var prefs = BubblePreferences(root: session.root)
     lazy var bubbles = BubblePresenter(prefs: prefs, session: session, log: log)
     lazy var activity = ActivityHistory(root: session.root)
+    lazy var voice = VoiceInput(chat: session, log: log)
     lazy var monitors = MonitorCoordinator(root: session.root, log: log, show: { [weak self] in self?.deliver($0, from: .monitor, trace: $1) })
     lazy var companion = Companion(chat: session, log: log, show: { [weak self] in self?.deliver($0, from: .conversation, trace: $1) },
                                   preview: { [weak self] in self?.bubbles.showMonitorAlert($0, trace: $1) })
@@ -51,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
     @objc func settings() {
         if preferencesWindow == nil {
-            let view = AllSettings(prefs: prefs, monitor: monitors, companion: companion, connection: ConnectionDraft(root: session.root),
+            let view = AllSettings(prefs: prefs, monitor: monitors, companion: companion, voice: voice, connection: ConnectionDraft(root: session.root),
                                    preview: { [weak self] in self?.bubbles.preview() }, openFolder: { [weak self] in self?.openConfig() },
                                    openDiagnostics: { [weak self] in self?.openDiagnostics() })
             let host = NSHostingController(rootView: view)
@@ -123,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         panel.title = "Buble Chat"; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = NSHostingView(rootView: ChatOverlay(chat: session, activity: activity, prefs: prefs, settings: { [weak self] in self?.settings() }, close: { [weak self] in self?.panel.performClose(nil) }))
         // Do not activate or order the chat panel on screen during launch.
-        session.connect(); monitors.start(); companion.start()
+        session.connect(); monitors.start(); companion.start(); voice.start()
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
         DispatchQueue.main.async { [weak self] in
@@ -189,7 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !quitting else { return .terminateLater }; quitting = true
         log.note("app stopping")
-        companion.stop(); monitors.stop(); selectionReview.close()
+        voice.stop(); companion.stop(); monitors.stop(); selectionReview.close()
         session.close { DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) } }
         return .terminateLater
     }

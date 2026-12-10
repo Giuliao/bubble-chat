@@ -117,6 +117,22 @@ struct IntegrationTests {
         #expect(chat.lines.dropLast().last?.text == userReply && chat.lines.dropLast().last?.quote == opener)
         #expect(chat.lines.last?.text == followUp)
         #expect(activity.messages.count == 2)
+
+        // Feed a fixture transcript through the same consent state and main session used by the HUD.
+        var voice = VoiceTurn(), voicePackets: [String] = []
+        let voiceSub = chat.liveOutput.sink { if $0.final { voicePackets.append($0.text) } }; defer { voiceSub.cancel() }
+        let previousCount = chat.lines.count
+        #expect(voice.pressRecord() && voice.startRecording() && voice.releaseRecord())
+        #expect(voice.complete(" 我想接着聊这个话题 ") == .ready("我想接着聊这个话题"))
+        #expect(chat.lines.count == previousCount && voicePackets.isEmpty)
+        let confirmed = try #require(voice.confirmedCandidate)
+        voice.discard()
+        #expect(chat.send(confirmed))
+        try await wait("语音确认后的气泡回复", session: chat) { chat.phase == .ready }
+        #expect(chat.lines.count == previousCount + 2)
+        #expect(chat.lines.dropLast().last?.text == confirmed)
+        #expect(voicePackets == ["气泡就绪"])
+        #expect(activity.messages.count == 2)
         stopped = false; chat.close { stopped = true }; try await wait("清理子进程") { stopped }
     }
 }

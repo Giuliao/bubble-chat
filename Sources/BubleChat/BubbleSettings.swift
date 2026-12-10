@@ -56,7 +56,7 @@ struct BubbleSettings: View {
                 adjustment("停留时间", $prefs.value.seconds, in: 1...30, step: 1, unit: "秒").help("整段打完后停留多久")
                 adjustment("淡出时长", $prefs.value.fadeDuration, in: 0...2, step: 0.02, unit: "秒").help("从开始变淡到消失的时间")
             }
-            case .theme, .monitors, .companion, .connection: EmptyView()
+            case .theme, .voice, .monitors, .companion, .connection: EmptyView()
             }
             if let error = prefs.problem { Text(error).font(.caption).foregroundColor(.orange) }
         }
