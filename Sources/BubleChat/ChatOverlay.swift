@@ -17,6 +17,17 @@ private struct DragStrip: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {}
 }
 
+private struct ResizeArc: Shape {
+    func path(in rect: CGRect) -> Path {
+        // A short, concentric stroke just inside the panel's rounded corner.
+        let radius = min(rect.width, rect.height) * 0.57
+        let center = CGPoint(x: rect.maxX - radius - 4, y: rect.maxY - radius - 4)
+        var path = Path()
+        path.addArc(center: center, radius: radius, startAngle: .degrees(15), endAngle: .degrees(75), clockwise: false)
+        return path
+    }
+}
+
 // A dedicated handle keeps resizing separate from the title strip's move gesture.
 private struct ResizeGrip: NSViewRepresentable {
     final class Handle: NSView {
@@ -97,11 +108,8 @@ struct ChatOverlay: View {
                     Button(action: close) { Image(systemName: "xmark") }.help("关闭聊天窗口 (⌘W)").accessibilityLabel("关闭聊天窗口")
                 }.buttonStyle(.plain)
             }.padding(.horizontal, 16).frame(height: 44)
-            Divider()
-            Picker("消息类型", selection: $composer.showingActivity) {
-                Text("聊天").tag(false)
-                Text("主动消息\(activity.messages.isEmpty ? "" : " · \(activity.messages.count)")").tag(true)
-            }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 12).padding(.vertical, 6)
+            Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 1)
+            messageTabs
             if composer.showingActivity {
                 activityPage
             } else {
@@ -119,15 +127,50 @@ struct ChatOverlay: View {
         }
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.primary.opacity(0.13), lineWidth: 1).allowsHitTesting(false))
         .overlay(alignment: .bottomTrailing) {
-            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                .font(.system(size: 7, weight: .medium)).foregroundStyle(.secondary)
-                .frame(width: 14, height: 14)
-                .overlay(ResizeGrip().help("拖动以调整窗口大小"))
-                .padding(.trailing, 3).padding(.bottom, 3)
-                .accessibilityLabel("调整窗口大小")
+            ResizeArc()
+                .stroke(Color.primary.opacity(0.62), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+                .frame(width: 24, height: 24)
+                .accessibilityHidden(true)
+                .overlay {
+                    ResizeGrip().help("拖动以调整窗口大小").accessibilityLabel("调整窗口大小")
+                }
         }
         .onAppear { composer.useSession(chat.currentSessionFile) }
         .onChange(of: chat.currentSessionFile) { composer.useSession($0) }
+    }
+
+    private var messageTabs: some View {
+        HStack(spacing: 6) {
+            messageTab("聊天", showsActivity: false)
+            messageTab("主动消息", showsActivity: true, count: activity.messages.count)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("消息类型")
+    }
+
+    private func messageTab(_ title: String, showsActivity: Bool, count: Int = 0) -> some View {
+        let selected = composer.showingActivity == showsActivity
+        return Button { composer.showingActivity = showsActivity } label: {
+            HStack(spacing: 5) {
+                Text(title).font(.system(size: 12, weight: selected ? .semibold : .medium))
+                if count > 0 {
+                    Text(count, format: .number).font(.system(size: 10, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(selected ? mint : Color.secondary)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background((selected ? mint : Color.primary).opacity(0.08), in: Capsule())
+                }
+            }
+            .foregroundStyle(selected ? mint : Color.secondary)
+            .padding(.horizontal, 11).frame(height: 26)
+            .background(selected ? mint.opacity(scheme == .dark ? 0.14 : 0.10) : Color.clear, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(count > 0 ? "\(count) 条" : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder private var conversationPage: some View {
