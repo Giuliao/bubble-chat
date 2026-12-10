@@ -114,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         statusItem.button?.toolTip = "Buble Chat"
         let actions = statusMenu
         for (title, selector) in [("显示 / 隐藏聊天", #selector(toggle)), ("设置…", #selector(settings)), ("诊断日志…", #selector(openDiagnostics)), ("打开配置目录", #selector(openConfig)), ("退出 Buble Chat", #selector(quit))] {
+            if selector == #selector(settings) || selector == #selector(quit) { actions.addItem(.separator()) }
             let item = actions.addItem(withTitle: title, action: selector, keyEquivalent: ""); item.target = self
         }
         statusItem.button?.imagePosition = .imageOnly

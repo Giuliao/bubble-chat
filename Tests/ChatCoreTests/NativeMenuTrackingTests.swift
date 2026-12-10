@@ -1,6 +1,6 @@
 import AppKit
 import Testing
-import BubbleDesktop
+@testable import BubbleDesktop
 
 private final class StatusMenuActionTarget: NSObject {
     var calls = 0
@@ -24,6 +24,26 @@ struct NativeMenuTrackingTests {
             #expect(item.expandedInterfaceDelegate === overlay)
             #expect(item.menu == nil)
         }
+    }
+    @MainActor @Test func expandedRowsStayFlatUntilSelectedAndKeepMenuGrouping() throws {
+        guard #available(macOS 27.0, *) else { return }
+        _ = NSApplication.shared
+        let menu = NSMenu()
+        menu.addItem(withTitle: "显示聊天", action: nil, keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "设置…", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "隐藏项", action: nil, keyEquivalent: "").isHidden = true
+        let overlay = ExpandedStatusMenu(menu: menu)
+        let height = ExpandedStatusMenu.contentHeight(for: menu)
+        let content = overlay.makeContent(size: NSSize(width: 184, height: height))
+        let rows = content.subviews.compactMap { $0 as? ExpandedStatusMenu.MenuRow }
+        #expect(rows.map(\.title) == ["显示聊天", "设置…"])
+        #expect(rows.map(\.tag) == [0, 2])
+        #expect(rows.allSatisfy { !$0.isBordered && $0.focusRingType == .none && !$0.hovered && !$0.keyboardSelected })
+        let line = try #require(content.subviews.compactMap { $0 as? NSBox }.first)
+        #expect(line.boxType == .separator)
+        try #require(rows.count == 2)
+        #expect(rows[1].frame.maxY < line.frame.minY && line.frame.maxY < rows[0].frame.minY)
     }
     #endif
 

@@ -12,11 +12,49 @@ import AppKit
         override func cancelOperation(_ sender: Any?) { onCancel?() }
     }
 
+    @MainActor final class MenuRow: NSButton {
+        var onHover: ((MenuRow) -> Void)?
+        var hovered = false { didSet { needsDisplay = true } }
+        var keyboardSelected = false { didSet { needsDisplay = true } }
+        private var hoverArea: NSTrackingArea?
+        override var acceptsFirstResponder: Bool { isEnabled }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let hoverArea { removeTrackingArea(hoverArea) }
+            let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+            addTrackingArea(area); hoverArea = area
+        }
+        override func mouseEntered(with event: NSEvent) {
+            guard isEnabled else { return }
+            onHover?(self)
+        }
+        override func mouseExited(with event: NSEvent) { hovered = false }
+
+        override func draw(_ dirtyRect: NSRect) {
+            let selected = isEnabled && (hovered || keyboardSelected)
+            if selected {
+                NSColor.selectedContentBackgroundColor.setFill()
+                NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+            }
+            let textColor: NSColor = isEnabled ? (selected ? .alternateSelectedControlTextColor : .labelColor) : .disabledControlTextColor
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = .byTruncatingTail
+            let text = NSAttributedString(string: title, attributes: [.font: font ?? NSFont.menuFont(ofSize: 0), .foregroundColor: textColor, .paragraphStyle: style])
+            let height = ceil(text.size().height)
+            text.draw(in: CGRect(x: 10, y: floor((bounds.height - height) / 2), width: max(0, bounds.width - 20), height: height))
+        }
+    }
+
+    private static let rowHeight: CGFloat = 25
+    private static let separatorHeight: CGFloat = 9
+    private static let outerPadding: CGFloat = 6
     private let menu: NSMenu
     private let trace: (String) -> Void
     private var tracking: NSStatusItemExpandedInterfaceSession?
     private var localEvents: Any?
-    private var buttons: [NSButton] = []
+    private var buttons: [MenuRow] = []
     private lazy var panel: MenuPanel = {
         let panel = MenuPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .transient, .ignoresCycle]
@@ -51,7 +89,7 @@ import AppKit
         tracking = session
         menu.update()
         let width = min(max(1, screen.visibleFrame.width - 8), max(menu.minimumWidth, 172))
-        let height = CGFloat(menu.items.count) * 25 + 12
+        let height = Self.contentHeight(for: menu)
         let frame = StatusMenuPlacement.overlayFrame(icon: reported, click: point, size: CGSize(width: width, height: height), screen: screen.frame, usable: screen.visibleFrame)
         panel.contentView = makeContent(size: frame.size)
         panel.setFrame(frame, display: false)
@@ -104,22 +142,49 @@ import AppKit
     private func moveFocus(_ direction: Int) {
         let enabled = buttons.filter(\.isEnabled)
         guard !enabled.isEmpty else { return }
-        let old = enabled.firstIndex { $0 === panel.firstResponder } ?? (direction > 0 ? -1 : 0)
-        panel.makeFirstResponder(enabled[(old + direction + enabled.count) % enabled.count])
+        let old = enabled.firstIndex { $0.keyboardSelected || $0.hovered }
+        let index = old.map { ($0 + direction + enabled.count) % enabled.count } ?? (direction > 0 ? 0 : enabled.count - 1)
+        let row = enabled[index]
+        for button in buttons { button.hovered = false; button.keyboardSelected = button === row }
+        panel.makeFirstResponder(row)
     }
 
-    private func makeContent(size: CGSize) -> NSView {
+    static func contentHeight(for menu: NSMenu) -> CGFloat {
+        visibleItems(in: menu).reduce(2 * outerPadding) { $0 + ($1.element.isSeparatorItem ? separatorHeight : rowHeight) }
+    }
+
+    private static func visibleItems(in menu: NSMenu) -> [(offset: Int, element: NSMenuItem)] {
+        menu.items.enumerated().filter { !$0.element.isHidden }
+    }
+
+    func makeContent(size: CGSize) -> NSView {
         let background = NSVisualEffectView(frame: CGRect(origin: .zero, size: size))
         background.material = .menu; background.blendingMode = .behindWindow; background.state = .active
         background.wantsLayer = true
-        background.layer?.cornerRadius = 10; background.layer?.masksToBounds = true
-        buttons = menu.items.enumerated().map { index, item in
-            let row = NSButton(title: item.title, target: self, action: #selector(choose(_:)))
-            row.bezelStyle = .inline; row.alignment = .left; row.font = .menuFont(ofSize: 0)
-            row.isEnabled = item.isEnabled; row.tag = index
-            row.frame = CGRect(x: 6, y: size.height - CGFloat(index + 1) * 25 - 6, width: size.width - 12, height: 25)
+        background.layer?.cornerRadius = 12; background.layer?.masksToBounds = true
+        buttons.removeAll(keepingCapacity: true)
+        var y = size.height - Self.outerPadding
+        for (index, item) in Self.visibleItems(in: menu) {
+            if item.isSeparatorItem {
+                y -= Self.separatorHeight
+                let rule = NSBox(frame: CGRect(x: 16, y: y + 4, width: max(1, size.width - 32), height: 1))
+                rule.boxType = .separator
+                rule.setAccessibilityElement(false)
+                background.addSubview(rule)
+                continue
+            }
+            y -= Self.rowHeight
+            let row = MenuRow(title: item.title, target: self, action: #selector(choose(_:)))
+            row.isBordered = false; row.focusRingType = .none
+            row.font = .menuFont(ofSize: 0); row.isEnabled = item.isEnabled; row.tag = index
+            row.frame = CGRect(x: 6, y: y, width: max(1, size.width - 12), height: Self.rowHeight)
+            row.onHover = { [weak self] row in
+                guard let self else { return }
+                for button in self.buttons { button.keyboardSelected = false; button.hovered = button === row }
+                self.panel.makeFirstResponder(row)
+            }
             background.addSubview(row)
-            return row
+            buttons.append(row)
         }
         return background
     }
