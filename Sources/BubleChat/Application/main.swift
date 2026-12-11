@@ -21,7 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let composer = Composer()
     private var unreadObservers = Set<AnyCancellable>()
     private var pendingReveal = false
-    private var statusUnreadArc: BubbleMark.UnreadArc?
+    private var statusUnreadShine: BubbleMark.UnreadShine?
     private lazy var rssIntegration = RSSIntegration(chat: session)
     private lazy var rss = RSSController(root: session.root, ports: RSSPorts(
         summarize: { [weak self] prompt in
@@ -63,7 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func watchUnread() {
         unread.$entries.map { !$0.isEmpty }.removeDuplicates().sink { [weak self] hasUnread in
             guard let self else { return }
-            self.statusUnreadArc?.isHidden = !hasUnread
+            self.statusUnreadShine?.setUnread(hasUnread)
             self.statusItem.button?.setAccessibilityLabel(hasUnread ? "Buble Chat，有未读消息" : "Buble Chat")
         }.store(in: &unreadObservers)
         session.completedReply.sink { [weak self] line in
@@ -194,8 +194,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         statusItem.button?.image = BubbleMark.template
         statusItem.button?.imagePosition = .imageOnly
         if let button = statusItem.button {
-            let arc = BubbleMark.UnreadArc(button: button)
-            button.addSubview(arc); statusUnreadArc = arc
+            let shine = BubbleMark.UnreadShine(button: button)
+            button.addSubview(shine); statusUnreadShine = shine
         }
         let actions = statusMenu
         for (title, selector) in [("显示 / 隐藏聊天", #selector(toggle)), ("设置…", #selector(settings)), ("诊断日志…", #selector(openDiagnostics)), ("打开配置目录", #selector(openConfig)), ("退出 Buble Chat", #selector(quit))] {
