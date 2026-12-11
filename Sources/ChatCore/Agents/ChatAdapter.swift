@@ -22,7 +22,7 @@ public protocol ChatContextAdapter: ChatAdapter {
 
 /// Optional proactive-message capability. A backend without this cannot acknowledge delivery.
 public protocol ChatDeliveryAdapter: ChatAdapter {
-    func recordDelivery(_ text: String, source: ActivityMessage.Source, id: UUID, completion: @escaping (Bool) -> Void)
+    func recordDelivery(_ text: String, source: ActivityMessage.Source, id: UUID, at date: Date, completion: @escaping (Bool) -> Void)
 }
 
 public class ChatAdapterState: ObservableObject {

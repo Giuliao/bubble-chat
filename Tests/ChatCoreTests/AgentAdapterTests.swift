@@ -54,15 +54,17 @@ import Testing
         ], defaultID: "original")
         let chat = ChatSession(root: root, registry: registry)
         chat.connect(); try await wait { first.pending != nil }; first.accept()
-        #expect(chat.phase == .ready)
+        #expect(chat.phase == .ready && chat.messagePlaceholder == "给 Original 发消息…")
         #expect(chat.switchAgent("broken")); try await wait { failed.pending != nil }; failed.reject()
         #expect(chat.agentID == "original" && chat.phase == .ready && chat.lines == rows)
+        #expect(chat.messagePlaceholder == "给 Original 发消息…")
         #expect(chat.switchAgent("third")); try await wait { second.pending != nil }
         #expect(second.imported == rows && chat.currentSessionFile == current)
         #expect(!chat.send("同步中不能发送")); second.accept()
         var deltas: [String] = []
         let observation = chat.liveOutput.sink { deltas.append($0.text) }; defer { observation.cancel() }
         #expect(chat.phase == .ready && chat.agentID == "third")
+        #expect(chat.messagePlaceholder == "给 Third CLI 发消息…")
         #expect(chat.send("下一轮")); chat.abort()
         #expect(second.aborts == 1 && deltas == ["模拟回复"])
         #expect(try archive.canonicalTranscript(for: untouched).map(\.text) == ["不能带过去"])
@@ -80,15 +82,20 @@ import Testing
         try archive.saveCanonical(original, for: file); try archive.remember(file)
         var chat = ChatSession(root: root)
         defer { chat.close {} }
+        #expect(chat.messagePlaceholder == "给 Pi 发消息…")
         #expect(chat.switchAgent("codex"))
         try await wait { chat.phase != .connecting }
         #expect(chat.phase == .ready, Comment(rawValue: chat.notice ?? "")); #expect(chat.lines == original)
+        #expect(chat.messagePlaceholder == "给 Codex 发消息…")
         var delivery: Bool?
         let id = UUID()
-        chat.recordDelivery("RSS 测试推送", source: .rss, id: id) { delivery = $0 }
+        let deliveryDate = Date(timeIntervalSince1970: 1_700_000_000)
+        chat.recordDelivery("RSS 测试推送", source: .rss, id: id, at: deliveryDate) { delivery = $0 }
         #expect(chat.send("语音续聊"))
         try await wait { delivery != nil && chat.phase != .generating && !chat.managingDelivery }
         #expect(delivery == true && chat.lines.last?.text == "上下文正确")
+        #expect(chat.lines.first(where: { $0.id == id })?.sentAt == deliveryDate)
+        #expect(chat.lines.suffix(2).allSatisfy { $0.sentAt != nil })
         #expect(try archive.containsDelivery(id, source: .rss, named: file.lastPathComponent))
         #expect(chat.send("cancel-demo")); try await wait { chat.lines.last?.text == "准备" }
         chat.abort(); try await wait { chat.phase == .ready }

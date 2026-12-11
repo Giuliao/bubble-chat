@@ -9,6 +9,10 @@ public final class ChatSession: ChatAdapterState {
     private let registry: AgentRegistry
     public var availableAgents: [AgentRegistration] { registry.backends }
     public var agentName: String { registry.backends.first(where: { $0.id == agentID })?.name ?? agentID }
+    public var messagePlaceholder: String {
+        guard let name = registry.backends.first(where: { $0.id == agentID })?.name, !name.isEmpty else { return "给 Agent 发消息…" }
+        return "给 \(name) 发消息…"
+    }
     @Published public private(set) var agentID: String
     @Published public private(set) var currentSessionFile: URL?
     public let removedSession = PassthroughSubject<String, Never>()
@@ -140,9 +144,9 @@ public final class ChatSession: ChatAdapterState {
         return active?.send(input, replyingTo: message) ?? false
     }
     public func abort() { if candidate == nil { active?.abort() } }
-    public func recordDelivery(_ text: String, source: ActivityMessage.Source, id: UUID, completion: @escaping (Bool) -> Void) {
+    public func recordDelivery(_ text: String, source: ActivityMessage.Source, id: UUID, at date: Date = Date(), completion: @escaping (Bool) -> Void) {
         guard candidate == nil, persistenceFailure == nil, let active = active as? any ChatDeliveryAdapter else { completion(false); return }
-        active.recordDelivery(text, source: source, id: id) { [weak self, weak active] ok in
+        active.recordDelivery(text, source: source, id: id, at: date) { [weak self, weak active] ok in
             if ok, let self, let active { self.persist(active.state.lines); completion(self.persistenceFailure == nil) }
             else { completion(false) }
         }

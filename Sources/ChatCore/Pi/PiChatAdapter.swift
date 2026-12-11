@@ -91,6 +91,7 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
         return true
     }
     private func sendPrompt(_ line: ChatLine, wire: String, activityID: UUID?) {
+        var line = line; line.sentAt = Date()
         progress = "等待模型"; lastIssue = nil; lastStatus = nil; receivedText = false
         submittedPrompt.send(activityID)
         lines.append(line); phase = .generating; notice = nil
@@ -131,12 +132,12 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
     }
 
     /// Calls completion once; only pi-confirmed deliveries are part of the model context.
-    public func recordDelivery(_ text: String, source: ActivityMessage.Source, id: UUID, completion: @escaping (Bool) -> Void) {
+    public func recordDelivery(_ text: String, source: ActivityMessage.Source, id: UUID, at date: Date, completion: @escaping (Bool) -> Void) {
         let body = String(text.prefix(2_000)).trimmingCharacters(in: .whitespacesAndNewlines)
         if phase == .ready, lines.contains(where: { $0.id == id && $0.source == source && $0.text == body }) { completion(true); return }
         guard bridgeReady, phase != .offline, phase != .connecting, child != nil, !body.isEmpty,
               deliveries.count < 12 else { completion(false); return }
-        deliveries.append(Delivery(line: ChatLine("assistant", body, source: source, id: id), complete: completion))
+        deliveries.append(Delivery(line: ChatLine("assistant", body, source: source, id: id, sentAt: date), complete: completion))
         pumpDeliveries()
     }
     private func pumpDeliveries() {
@@ -151,7 +152,8 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
         managingDelivery = true
         let delivery = deliveries.removeFirst(); inFlight = delivery; receivedDelivery = false
         guard let source = delivery.line.source else { finishDelivery(false); return }
-        let payload: Object = ["token": bridgeToken, "id": delivery.line.id.uuidString, "source": source.rawValue, "text": delivery.line.text]
+        var payload: Object = ["token": bridgeToken, "id": delivery.line.id.uuidString, "source": source.rawValue, "text": delivery.line.text]
+        if let sentAt = delivery.line.sentAt { payload["sentAtMs"] = sentAt.timeIntervalSince1970 * 1000 }
         guard let json = try? JSONSerialization.data(withJSONObject: payload) else { finishDelivery(false); return }
         command("prompt", fields: ["message": "/buble-record-delivery " + String(decoding: json, as: UTF8.self)], tracking: "record_delivery")
     }
@@ -178,7 +180,7 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
         }
         if let activeRow { lines[activeRow].text = text }
         else if !text.isEmpty {
-            let line = ChatLine("assistant", text)
+            let line = ChatLine("assistant", text, sentAt: Date())
             activeRow = lines.count; streamingReplyID = line.id; lines.append(line)
         }
         if let activeRow { liveOutput.send((lines[activeRow].id, text, final)) }
@@ -213,7 +215,7 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
                 currentSessionFile = file
                 activeRow = nil; blocks.removeAll(); command("get_messages")
             case "get_messages":
-                lines = (data["messages"] as? [Object] ?? []).compactMap(ChatLine.fromPi)
+                lines = (data["messages"] as? [Object] ?? []).compactMap { ChatLine.fromPi($0) }
                 resumeMessaging()
             case "switch_session":
                 if data["cancelled"] as? Bool == true { notice = "会话切换已取消。" }
@@ -225,13 +227,14 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
             default: break
             }
         case let .delivery(line):
-            if inFlight?.line == line { receivedDelivery = true }
+            if let expected = inFlight?.line, expected.matchesContext(line) { receivedDelivery = true }
         case .start: blocks = [:]; activeRow = nil // retain the previous failure during backoff until real output arrives
         case let .delta(i, part): blocks[i, default: ""] += part; render(blocks.keys.sorted().compactMap { blocks[$0] }.joined(separator: "\n"))
         case let .blockEnd(i, text): blocks[i] = text; render(blocks.keys.sorted().compactMap { blocks[$0] }.joined(separator: "\n"))
         case let .final(text, reason, error, timestamp):
             render(text, final: true)
             if let activeRow, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if let sentAt = ChatLine.piDate(timestamp) { lines[activeRow].sentAt = sentAt }
                 lines[activeRow].unreadKey = ChatLine.replyKey(text, timestamp: timestamp) ?? lines[activeRow].id.uuidString
                 completedReply.send(lines[activeRow])
             }

@@ -63,8 +63,11 @@ struct ConversationHistory: View {
                             LazyVStack(alignment: .leading, spacing: 10) {
                                 ForEach(preview) { line in
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(line.source?.label ?? (line.role == "user" ? "你" : line.agentDisplayName ?? "PI"))
-                                            .font(.caption2.bold()).foregroundStyle(.secondary)
+                                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                                            Text(line.source?.label ?? (line.role == "user" ? "你" : line.agentDisplayName ?? "PI"))
+                                                .font(.caption2.bold()).foregroundStyle(.secondary)
+                                            if let date = line.sentAt { MessageTimestamp(date: date) }
+                                        }
                                         if let quote = line.quote { Text(verbatim: quote).font(.caption).foregroundStyle(.secondary) }
                                         MarkdownMessage(source: line.text).equatable()
                                     }

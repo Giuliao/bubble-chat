@@ -24,22 +24,31 @@ public struct ChatLine: Identifiable, Equatable, Codable {
     public let source: ActivityMessage.Source?
     public var agentDisplayName: String?
     public internal(set) var unreadKey: String?
-    public init(_ role: String, _ text: String, quote: String? = nil, source: ActivityMessage.Source? = nil, id: UUID = UUID()) {
-        self.id = id; self.role = role; self.text = text; self.quote = quote; self.source = source
+    public internal(set) var sentAt: Date?
+    public init(_ role: String, _ text: String, quote: String? = nil, source: ActivityMessage.Source? = nil, id: UUID = UUID(), sentAt: Date? = nil) {
+        self.id = id; self.role = role; self.text = text; self.quote = quote; self.source = source; self.sentAt = sentAt
         unreadKey = source == nil ? nil : id.uuidString
     }
     static func replyKey(_ text: String, timestamp: Double?) -> String? {
         guard let timestamp, timestamp.isFinite else { return nil }
         return SHA256.hash(data: Data("\(timestamp)\n\(text)".utf8)).description
     }
-    static func fromPi(_ message: Object) -> Self? {
+    static func piDate(_ milliseconds: Double?) -> Date? {
+        guard let milliseconds, milliseconds.isFinite, milliseconds > 0 else { return nil }
+        return Date(timeIntervalSince1970: milliseconds / 1000)
+    }
+
+    static func fromPi(_ message: Object, recordedAt: Date? = nil) -> Self? {
         let text = textContent(message)
+        let timestamp = message["timestamp"] as? Double
+        let sentAt = piDate(timestamp) ?? recordedAt
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         switch message["role"] as? String {
-        case "user": return restored("user", text)
-        case "assistant":
-            var line = restored("assistant", text)
-            line.unreadKey = replyKey(text, timestamp: message["timestamp"] as? Double)
+        case "user", "assistant":
+            let role = message["role"] as? String ?? "user"
+            var line = restored(role, text)
+            line.sentAt = sentAt
+            if role == "assistant" { line.unreadKey = replyKey(text, timestamp: timestamp) }
             return line
         case "custom" where message["customType"] as? String == "buble-sync-context":
             guard let details = message["details"] as? Object,
@@ -50,7 +59,7 @@ public struct ChatLine: Identifiable, Equatable, Codable {
             guard let details = message["details"] as? Object, let source = details["source"] as? String,
                   let kind = ActivityMessage.Source(rawValue: source), let value = details["id"] as? String,
                   let id = UUID(uuidString: value) else { return nil }
-            return Self("assistant", text, source: kind, id: id)
+            return Self("assistant", text, source: kind, id: id, sentAt: piDate(details["sentAtMs"] as? Double) ?? sentAt)
         default: return nil
         }
     }

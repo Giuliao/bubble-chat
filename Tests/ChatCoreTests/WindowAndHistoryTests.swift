@@ -48,6 +48,33 @@ struct WindowAndHistoryTests {
         }
     }
 
+    @Test func legacyTranscriptRecoversOnlyKnownMessageDates() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        _ = try Configuration.prepare(at: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = SessionArchive(root: root), file = try archive.makeEmpty()
+        let id = UUID()
+        let userDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let pushDate = userDate.addingTimeInterval(3600)
+        let encoded = try [
+            ["type": "session"],
+            ["type": "message", "id": "one", "message": ["role": "user", "content": "Hello", "timestamp": userDate.timeIntervalSince1970 * 1000]],
+            ["type": "custom_message", "id": "two", "parentId": "one", "customType": "buble-delivery", "content": "Digest",
+             "timestamp": ISO8601DateFormatter().string(from: pushDate), "details": ["id": id.uuidString, "source": "rss"]]
+        ].map { try JSONSerialization.data(withJSONObject: $0) }
+        let bytes = Data(encoded.flatMap { Array($0) + [10] })
+        try bytes.write(to: file)
+        let history = try #require(archive.conversation(named: file.lastPathComponent))
+        #expect(try archive.preview(history).map(\.sentAt) == [userDate, pushDate])
+        let previous = [ChatLine("user", "Hello"), ChatLine("assistant", "Digest", source: .rss, id: id), ChatLine("assistant", "Codex legacy")]
+        #expect(try JSONDecoder().decode([ChatLine].self, from: JSONEncoder().encode(previous)) == previous)
+        try archive.saveCanonical(previous, for: file)
+        let restored = try archive.preview(history)
+        #expect(restored.map(\.sentAt) == [userDate, pushDate, nil])
+        #expect(restored.map(\.id) == previous.map(\.id))
+        #expect(try Data(contentsOf: file) == bytes)
+    }
+
     @Test func trashMovesOnlyTheSelectedHistoryAndProtectsTheActiveReceipt() throws {
         let fs = FileManager.default, root = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         _ = try Configuration.prepare(at: root)

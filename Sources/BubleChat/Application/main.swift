@@ -44,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func deliver(_ text: String, from source: ActivityMessage.Source, trace: String) {
         let id = UUID()
         let date = Date()
-        session.recordDelivery(text, source: source, id: id) { [weak self] recorded in
+        session.recordDelivery(text, source: source, id: id, at: date) { [weak self] recorded in
             guard let self, !self.quitting else { return }
             let sessionName = recorded ? self.session.currentSessionFile?.lastPathComponent : nil
             let result = self.recordActivity(text, source: source, at: date, id: id, sessionName: sessionName)

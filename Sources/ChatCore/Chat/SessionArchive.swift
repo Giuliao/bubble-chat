@@ -85,9 +85,19 @@ public struct SessionArchive: Sendable {
     }
     func canonicalTranscript(for file: URL) throws -> [ChatLine] {
         guard let file = validFile(file) else { throw ChatFailure("会话文件不可用。") }
-        do { return try JSONDecoder().decode([ChatLine].self, from: Data(contentsOf: canonicalFile(file))) }
-        catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return try nativePreview(SavedConversation(file: file, updatedAt: .distantPast))
+        let conversation = SavedConversation(file: file, updatedAt: .distantPast)
+        do {
+            var lines = try JSONDecoder().decode([ChatLine].self, from: Data(contentsOf: canonicalFile(file)))
+            // v0.16.0 transcripts did not store dates. Recover only dates backed by the matching Pi record.
+            if lines.contains(where: { $0.sentAt == nil }), let native = try? nativePreview(conversation) {
+                for (index, pair) in zip(lines, native).enumerated() {
+                    guard pair.0.matchesContext(pair.1) else { break }
+                    if lines[index].sentAt == nil { lines[index].sentAt = pair.1.sentAt }
+                }
+            }
+            return lines
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return try nativePreview(conversation)
         }
     }
     func saveCanonical(_ lines: [ChatLine], for file: URL) throws {
@@ -127,12 +137,16 @@ public struct SessionArchive: Sendable {
             }
             branch.reverse()
         } else { branch = entries }
+        let iso = ISO8601DateFormatter()
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions.insert(.withFractionalSeconds)
         return branch.compactMap { entry in
+            let recordedAt = (entry["timestamp"] as? String).flatMap { fractional.date(from: $0) ?? iso.date(from: $0) }
             switch entry["type"] as? String {
-            case "message": return (entry["message"] as? Object).flatMap(ChatLine.fromPi)
+            case "message": return (entry["message"] as? Object).flatMap { ChatLine.fromPi($0, recordedAt: recordedAt) }
             case "custom_message":
                 var message = entry; message["role"] = "custom"
-                return ChatLine.fromPi(message)
+                return ChatLine.fromPi(message, recordedAt: recordedAt)
             default: return nil
             }
         }

@@ -252,6 +252,7 @@ struct ChatOverlay: View {
                     Text("从这里发送消息，AI 回复会在桌面冒泡。").font(.callout).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).padding(.horizontal, 20)
             } else {
+                let activityDates = Dictionary(activity.messages.map { ($0.id, $0.date) }, uniquingKeysWith: { _, newer in newer })
                 ScrollViewReader { scroll in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
@@ -260,6 +261,7 @@ struct ChatOverlay: View {
                                     HStack(alignment: .firstTextBaseline, spacing: 7) {
                                         Text(line.source?.label ?? (line.role == "user" ? "你" : line.agentDisplayName ?? "PI"))
                                             .font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(line.role == "user" ? .secondary : accent)
+                                        if let date = line.sentAt ?? activityDates[line.id] { MessageTimestamp(date: date) }
                                         unreadLabel(for: line.unreadKey)
                                     }
                                     if let quote = line.quote {
@@ -297,7 +299,9 @@ struct ChatOverlay: View {
                 }.padding(.horizontal, 16).padding(.top, 4)
             }
             HStack(spacing: 10) {
-                TextField(composer.replyingTo == nil ? "给 \(chat.agentName) 发消息…" : "接着聊…", text: $composer.text).textFieldStyle(.plain).focused($editing).onSubmit { send() }
+                TextField("消息", text: $composer.text,
+                          prompt: Text(verbatim: composer.replyingTo == nil ? chat.messagePlaceholder : "接着聊…"))
+                    .textFieldStyle(.plain).focused($editing).onSubmit { send() }
                 switch chat.phase {
                 case .generating, .stopping:
                     Button { chat.abort() } label: { Image(systemName: "stop.fill") }.disabled(chat.phase == .stopping).help("停止生成").accessibilityLabel("停止生成")

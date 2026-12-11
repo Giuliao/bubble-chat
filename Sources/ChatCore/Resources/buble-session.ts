@@ -6,7 +6,7 @@ export default function bubleSession(pi) {
     description: "Store a delivered Buble Chat message without triggering a turn",
     handler: async (args, ctx) => {
       const envelope = JSON.parse(args);
-      const { id, source, text } = envelope;
+      const { id, source, text, sentAtMs } = envelope;
       if (envelope.token !== token || typeof text !== "string" || !text.trim() ||
           !["conversation", "monitor", "rss"].includes(source) || typeof id !== "string") {
         throw new Error("Invalid Buble Chat delivery");
@@ -14,7 +14,7 @@ export default function bubleSession(pi) {
       if (!ctx.isIdle()) throw new Error("Buble Chat session is busy");
       if (ctx.sessionManager.getBranch().some(entry => entry.type === "custom_message" &&
           entry.customType === "buble-delivery" && entry.details?.id === id)) return;
-      pi.sendMessage({ customType: "buble-delivery", content: text, display: true, details: { id, source } },
+      pi.sendMessage({ customType: "buble-delivery", content: text, display: true, details: { id, source, sentAtMs: Number.isFinite(sentAtMs) ? sentAtMs : undefined } },
                      { triggerTurn: false });
     },
   });

@@ -136,7 +136,7 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
         let wire = ChatLine.userPrompt(text, quote: quote)
         promptGeneration = UUID(); let generation = promptGeneration
         itemOrder = []; items = [:]; completedItems = []; turn = nil; stopping = false; notice = nil; progress = "等待模型"
-        submittedPrompt.send(message?.id); lines.append(ChatLine("user", text, quote: quote)); phase = .generating
+        submittedPrompt.send(message?.id); lines.append(ChatLine("user", text, quote: quote, sentAt: Date())); phase = .generating
         request("turn/start", ["threadId": thread, "input": [["type": "text", "text": wire, "text_elements": []]]]) { [weak self] result in
             guard let self, self.promptGeneration == generation else { return }
             switch result {
@@ -168,11 +168,11 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
         }
     }
 
-    func recordDelivery(_ text: String, source: ActivityMessage.Source, id: UUID, completion: @escaping (Bool) -> Void) {
+    func recordDelivery(_ text: String, source: ActivityMessage.Source, id: UUID, at date: Date, completion: @escaping (Bool) -> Void) {
         let body = String(text.prefix(2000)).trimmingCharacters(in: .whitespacesAndNewlines)
         if lines.contains(where: { $0.id == id && $0.source == source && $0.text == body }) { completion(true); return }
         guard loadedContext, !retiring, phase != .offline, !body.isEmpty, deliveries.count < 12 else { completion(false); return }
-        deliveries.append((ChatLine("assistant", body, source: source, id: id), completion)); pump()
+        deliveries.append((ChatLine("assistant", body, source: source, id: id, sentAt: date), completion)); pump()
     }
     private func pump() {
         guard phase == .ready, !retiring, !managingDelivery, let thread else { return }
@@ -294,7 +294,7 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
         guard !output.isEmpty || streamingReplyID != nil else { return }
         if let row = lines.indices.last, lines[row].id == streamingReplyID { lines[row].text = output }
         else {
-            var line = ChatLine("assistant", output); line.unreadKey = line.id.uuidString; line.agentDisplayName = "Codex"
+            var line = ChatLine("assistant", output, sentAt: Date()); line.unreadKey = line.id.uuidString; line.agentDisplayName = "Codex"
             streamingReplyID = line.id; lines.append(line)
         }
         progress = "回复中"
