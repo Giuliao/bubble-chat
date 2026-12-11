@@ -21,7 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let composer = Composer()
     private var unreadObservers = Set<AnyCancellable>()
     private var pendingReveal = false
-    private var statusDot: BubbleMark.Dot?
+    private var statusUnreadArc: BubbleMark.UnreadArc?
     private var dockArtwork: NSImage?
     private lazy var rssIntegration = RSSIntegration(chat: session)
     private lazy var rss = RSSController(root: session.root, ports: RSSPorts(
@@ -64,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func watchUnread() {
         unread.$entries.map { !$0.isEmpty }.removeDuplicates().sink { [weak self] hasUnread in
             guard let self else { return }
-            self.statusDot?.isHidden = !hasUnread
+            self.statusUnreadArc?.isHidden = !hasUnread
             self.statusItem.button?.setAccessibilityLabel(hasUnread ? "Buble Chat，有未读消息" : "Buble Chat")
             if let icon = self.dockArtwork {
                 NSApp.applicationIconImage = BubbleMark.dockIcon(icon, unread: hasUnread)
@@ -198,19 +198,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         menu.addItem(appItem); appItem.submenu = appMenu; menu.addItem(editItem); editItem.submenu = edit; NSApp.mainMenu = menu
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = BubbleMark.template
+        statusItem.button?.imagePosition = .imageOnly
         if let button = statusItem.button {
-            let y = button.isFlipped ? button.bounds.minY + 3 : button.bounds.maxY - 9
-            let dot = BubbleMark.Dot(frame: CGRect(x: button.bounds.maxX - 10, y: y, width: 6, height: 6))
-            dot.autoresizingMask = [.minXMargin, button.isFlipped ? .maxYMargin : .minYMargin]
-            dot.isHidden = true; button.addSubview(dot); statusDot = dot
+            let arc = BubbleMark.UnreadArc(button: button)
+            button.addSubview(arc); statusUnreadArc = arc
         }
         let actions = statusMenu
         for (title, selector) in [("显示 / 隐藏聊天", #selector(toggle)), ("设置…", #selector(settings)), ("诊断日志…", #selector(openDiagnostics)), ("打开配置目录", #selector(openConfig)), ("退出 Buble Chat", #selector(quit))] {
             if selector == #selector(settings) || selector == #selector(quit) { actions.addItem(.separator()) }
             let item = actions.addItem(withTitle: title, action: selector, keyEquivalent: ""); item.target = self
         }
-        statusItem.button?.imagePosition = .imageOnly
-        statusItem.button?.image?.isTemplate = true
         configureStatusMenu(actions)
 
         let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)

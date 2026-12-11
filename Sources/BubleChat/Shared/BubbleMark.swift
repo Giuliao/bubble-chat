@@ -2,12 +2,15 @@ import AppKit
 
 /// Two rising soap bubbles. The monochrome small-size variant follows the silhouette rather than shrinking the artwork.
 @MainActor enum BubbleMark {
+    private static let glyphSize = NSSize(width: 18, height: 18)
+    private static let smallBubble = NSRect(x: 12.1, y: 12.25, width: 4.65, height: 4.65)
+
     static let template: NSImage = {
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+        let image = NSImage(size: glyphSize, flipped: false) { _ in
             NSColor.black.setStroke()
             let main = NSBezierPath(ovalIn: NSRect(x: 1.4, y: 1.65, width: 11.2, height: 11.2))
             main.lineWidth = 1.55; main.stroke()
-            let small = NSBezierPath(ovalIn: NSRect(x: 12.1, y: 12.25, width: 4.65, height: 4.65))
+            let small = NSBezierPath(ovalIn: smallBubble)
             small.lineWidth = 1.4; small.stroke()
             let shine = NSBezierPath()
             shine.move(to: NSPoint(x: 3.95, y: 8.35))
@@ -19,12 +22,31 @@ import AppKit
         return image
     }()
 
-    // Keep the real status button and its template glyph; the dot never intercepts mouse events.
-    final class Dot: NSView {
+    // Use the button's own image placement, but draw separately so the red arc isn't tinted as a template.
+    final class UnreadArc: NSView {
+        init(button: NSStatusBarButton) {
+            super.init(frame: button.bounds)
+            autoresizingMask = [.width, .height]
+            isHidden = true
+            setAccessibilityElement(false)
+        }
+        required init?(coder: NSCoder) { nil }
+
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func draw(_ dirtyRect: NSRect) {
-            NSColor.systemRed.setFill()
-            NSBezierPath(ovalIn: bounds.insetBy(dx: 0.5, dy: 0.5)).fill()
+            guard let button = superview as? NSStatusBarButton else { return }
+            let size = BubbleMark.glyphSize
+            let reported = button.cell?.imageRect(forBounds: button.bounds) ?? .zero
+            let placement = reported.isEmpty ? button.bounds : reported
+            let image = convert(placement, from: button)
+            let origin = NSPoint(x: image.midX - size.width / 2, y: image.midY - size.height / 2)
+            let smallBubble = BubbleMark.smallBubble
+            let center = NSPoint(x: origin.x + smallBubble.midX, y: origin.y + smallBubble.midY)
+            let arc = NSBezierPath()
+            arc.appendArc(withCenter: center, radius: 4.4, startAngle: -66, endAngle: 38)
+            arc.lineWidth = 1.55; arc.lineCapStyle = .round
+            NSColor.systemRed.setStroke()
+            arc.stroke()
         }
     }
 
