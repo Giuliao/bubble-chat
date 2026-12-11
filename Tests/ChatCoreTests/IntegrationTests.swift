@@ -47,11 +47,13 @@ struct IntegrationTests {
         try await wait("完成", session: chat) { chat.phase == .ready }; #expect(chat.lines.last?.text == "气泡就绪")
         #expect(packets.contains { $0.text == "气泡" && !$0.final }); #expect(packets.last?.text == "气泡就绪"); #expect(packets.last?.final == true)
         #expect(Set(packets.map(\.id)).count == 1)
+        let firstReplyKey = try #require(chat.lines.last?.unreadKey)
         var stopped = false; chat.close { stopped = true }; try await wait("退出") { stopped }
         chat = ChatSession(root: root, environment: env)
         var restoredBubble = false; let restoreListener = chat.liveOutput.sink { _ in restoredBubble = true }; defer { restoreListener.cancel() }
         chat.connect(); try await wait("恢复", session: chat) { chat.phase == .ready }; #expect(!restoredBubble)
         #expect(chat.lines.map(\.text) == ["hello 🫧\nsecond line", "气泡就绪"])
+        #expect(chat.lines.last?.unreadKey == firstReplyKey)
         chat.send("cancel-demo"); try await wait("可中断的回复", session: chat) { chat.lines.last?.text == "气泡" }; chat.abort()
         try await wait("取消", session: chat) { chat.phase == .ready }; #expect(chat.notice == "已停止生成。")
         chat.newSession(); try await wait("新会话", session: chat) { chat.phase == .ready }; #expect(chat.lines.isEmpty)

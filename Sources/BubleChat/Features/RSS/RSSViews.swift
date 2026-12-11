@@ -61,7 +61,7 @@ struct RSSHistoryView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             Text("当时的完整总结").font(.headline)
-                            Text(verbatim: digest.summary).textSelection(.enabled)
+                            MarkdownMessage(source: digest.summary).equatable()
                             Divider()
                             Text("本批 \(digest.articles.count) 条更新").font(.headline)
                             ForEach(digest.articles) { article in

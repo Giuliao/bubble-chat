@@ -140,7 +140,7 @@ private struct VoiceTurnView: View {
                     .padding(.horizontal, 12).frame(height: VoiceFeedback.capsuleSize.height)
                     .modifier(VoiceSurface(prefs: prefs, radius: 13))
             } else {
-                VoiceMeter(signal: meter)
+                VoiceMeter(signal: meter, prefs: prefs)
                     .frame(width: VoiceFeedback.capsuleSize.width, height: VoiceFeedback.capsuleSize.height)
                     .accessibilityLabel("正在录音")
                     .modifier(VoiceSurface(prefs: prefs, radius: 13))
@@ -156,11 +156,12 @@ private struct VoiceTurnView: View {
 
 private struct VoiceMeter: View {
     @ObservedObject var signal: VoiceMeterSignal
+    @ObservedObject var prefs: BubblePreferences
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let accent = scheme == .dark ? Color(red: 0.52, green: 0.94, blue: 0.80) : Color(red: 0.04, green: 0.42, blue: 0.32)
+        let accent = Color(nsColor: prefs.value.accent(dark: scheme == .dark).native)
         let time = signal.time, feedback = signal.feedback
         return HStack(spacing: 7) {
             Image(systemName: "mic.fill").font(.system(size: 9, weight: .semibold)).foregroundStyle(accent)

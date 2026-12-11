@@ -40,7 +40,7 @@ struct ProtocolTests {
     }
     @Test func authoritativeFinalSkipsInternalBlocks() throws {
         let data = Data(#"{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"thinking","thinking":"private"},{"type":"text","text":"最终"}]}}"#.utf8)
-        guard case let .final(text, reason, _) = try WireEvent.decode(data) else { Issue.record("missing final"); return }
+        guard case let .final(text, reason, _, _) = try WireEvent.decode(data) else { Issue.record("missing final"); return }
         #expect(text == "最终"); #expect(reason == "stop")
     }
 }

@@ -53,7 +53,9 @@ import AppKit
     private let menu: NSMenu
     private let trace: (String) -> Void
     private var tracking: NSStatusItemExpandedInterfaceSession?
-    private var localEvents: Any?
+    private var localEvents: Any?, outsideClicks: Any?
+    private var suppressedClick: TimeInterval?
+    private var openedAt: TimeInterval = 0
     private var buttons: [MenuRow] = []
     private lazy var panel: MenuPanel = {
         let panel = MenuPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -77,16 +79,33 @@ import AppKit
 
     public func statusItem(_ item: NSStatusItem, didBegin session: NSStatusItemExpandedInterfaceSession) {
         trace("begin")
+        let event = NSApp.currentEvent
+        if let last = suppressedClick, let event {
+            let elapsed = event.timestamp - last
+            let sameDown = (event.type == .leftMouseDown || event.type == .rightMouseDown) && elapsed == 0
+            let sameUp = (event.type == .leftMouseUp || event.type == .rightMouseUp) && (0...0.35).contains(elapsed) && event.clickCount > 0
+            suppressedClick = nil
+            if sameDown || sameUp { trace("toggle_reentry_ignored"); session.cancel(); return }
+        }
+        if let old = tracking {
+            closePanel()
+            if old !== session { old.cancel() }
+            session.cancel()
+            return
+        }
         guard let button = item.button, let host = button.window else { trace("missing_anchor"); session.cancel(); return }
         let reported = host.convertToScreen(button.convert(button.bounds, to: nil))
-        let event = NSApp.currentEvent?.type
-        let isClick = event == .leftMouseDown || event == .leftMouseUp || event == .rightMouseDown || event == .rightMouseUp
+        let type = event?.type
+        let isClick = type == .leftMouseDown || type == .leftMouseUp || type == .rightMouseDown || type == .rightMouseUp
         let point = isClick ? NSEvent.mouseLocation : nil
         let reference = point ?? CGPoint(x: reported.midX, y: reported.midY)
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(reference) }) ?? host.screen else {
             trace("missing_screen"); session.cancel(); return
         }
         tracking = session
+        openedAt = isClick ? (event?.timestamp ?? ProcessInfo.processInfo.systemUptime) : ProcessInfo.processInfo.systemUptime
+        let hitFrame = StatusMenuPlacement.hitFrame(icon: reported, click: point)
+        let clickMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
         menu.update()
         let width = min(max(1, screen.visibleFrame.width - 8), max(menu.minimumWidth, 172))
         let height = Self.contentHeight(for: menu)
@@ -102,6 +121,12 @@ import AppKit
                 let handled = MainActor.assumeIsolated {
                     guard let self, self.tracking != nil else { return false }
                     if event.type != .keyDown {
+                        let point = event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
+                        if event.window !== self.panel, hitFrame.contains(point), event.timestamp > self.openedAt {
+                            self.suppressedClick = event.timestamp
+                            self.trace("toggle_close"); self.dismiss()
+                            return true
+                        }
                         if event.window !== self.panel && event.window !== host { self.dismiss() }
                         return false
                     }
@@ -117,6 +142,23 @@ import AppKit
                     return true
                 }
                 return handled ? nil : event
+            }
+        }
+        // Menu-bar and other-app clicks can bypass our local monitor in a full-screen Space.
+        // Observe mouse downs only while this particular menu is open; no event tap or key monitoring.
+        if outsideClicks == nil {
+            outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: clickMask) { [weak self, weak session] event in
+                MainActor.assumeIsolated {
+                    guard let self, let session, self.tracking === session,
+                          event.timestamp > self.openedAt else { return }
+                    let point = NSEvent.mouseLocation
+                    guard !self.panel.frame.contains(point) else { return }
+                    if hitFrame.contains(point) {
+                        self.suppressedClick = event.timestamp
+                        self.trace("toggle_close")
+                    }
+                    self.dismiss()
+                }
             }
         }
     }
@@ -136,6 +178,7 @@ import AppKit
         guard tracking != nil else { return }
         tracking = nil
         if let localEvents { NSEvent.removeMonitor(localEvents); self.localEvents = nil }
+        if let outsideClicks { NSEvent.removeMonitor(outsideClicks); self.outsideClicks = nil }
         panel.orderOut(nil)
     }
 

@@ -37,6 +37,11 @@ public struct SessionArchive: Sendable {
         try Data().write(to: file, options: .withoutOverwriting)
         return file
     }
+    public func conversation(named name: String) -> SavedConversation? {
+        guard !name.isEmpty, name == (name as NSString).lastPathComponent,
+              let file = validFile(directory.appendingPathComponent(name)) else { return nil }
+        return SavedConversation(file: file, updatedAt: .distantPast)
+    }
     public func list() throws -> [SavedConversation] {
         try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles)
             .compactMap { file in

@@ -6,9 +6,13 @@ public final class ChatSession: ObservableObject {
     @Published public private(set) var phase: Phase = .offline
     @Published public private(set) var lines: [ChatLine] = []
     @Published public private(set) var notice: String?
+    @Published public private(set) var streamingReplyID: UUID?
     // Live assistant text only: restoring history and echoing a prompt never emit a desktop bubble.
     public let liveOutput = PassthroughSubject<(id: UUID, text: String, final: Bool), Never>()
     public let desktopStatus = PassthroughSubject<String, Never>()
+    public let completedReply = PassthroughSubject<ChatLine, Never>()
+    public let submittedPrompt = PassthroughSubject<UUID?, Never>()
+    public let removedSession = PassthroughSubject<String, Never>()
     @Published public private(set) var progress = "等待模型"
     private var lastIssue: String?, lastStatus: String?, receivedText = false
     private func warn(_ reason: String) {
@@ -34,7 +38,7 @@ public final class ChatSession: ObservableObject {
     private struct Delivery { let line: ChatLine; let complete: (Bool) -> Void }
     private var deliveries: [Delivery] = [], inFlight: Delivery?, receivedDelivery = false
     private var bridgeToken = "", bridgeReady = false
-    private var deferredPrompt: (line: ChatLine, wire: String)?
+    private var deferredPrompt: (line: ChatLine, wire: String, activityID: UUID?)?
     private var child: PiChild?, generation = UUID(), pending = [String: String]()
     private var blocks = [Int: String](), activeRow: Int?, shutdownCallback: (() -> Void)?
     public init(root: URL = Configuration.defaultRoot, environment: [String: String] = ProcessInfo.processInfo.environment) {
@@ -44,7 +48,7 @@ public final class ChatSession: ObservableObject {
     public func connect() {
         guard phase == .offline else { return }
         generation = UUID(); let key = generation
-        pending.removeAll(); notice = nil; phase = .connecting; activeRow = nil; blocks.removeAll()
+        pending.removeAll(); notice = nil; phase = .connecting; activeRow = nil; streamingReplyID = nil; blocks.removeAll()
         bridgeReady = false; bridgeToken = UUID().uuidString
         do {
             let config = try Configuration.prepare(at: root)
@@ -67,7 +71,7 @@ public final class ChatSession: ObservableObject {
     }
     private func resetDeliveryConnection() {
         // An in-flight write may already have reached pi. Never resend it blindly.
-        bridgeReady = false
+        bridgeReady = false; streamingReplyID = nil
         let undelivered = (inFlight.map { [$0] } ?? []) + deliveries
         inFlight = nil; deliveries.removeAll(); receivedDelivery = false; managingDelivery = false
         deferredPrompt = nil
@@ -96,12 +100,13 @@ public final class ChatSession: ObservableObject {
         let quote = message.flatMap { $0.source == .conversation ? String($0.text.prefix(120)) : nil }
         let wire = ChatLine.userPrompt(text, quote: quote)
         let line = ChatLine("user", text, quote: quote)
-        if managingDelivery { deferredPrompt = (line, wire) }
-        else { sendPrompt(line, wire: wire) }
+        if managingDelivery { deferredPrompt = (line, wire, message?.id) }
+        else { sendPrompt(line, wire: wire, activityID: message?.id) }
         return true
     }
-    private func sendPrompt(_ line: ChatLine, wire: String) {
+    private func sendPrompt(_ line: ChatLine, wire: String, activityID: UUID?) {
         progress = "等待模型"; lastIssue = nil; lastStatus = nil; receivedText = false
+        submittedPrompt.send(activityID)
         lines.append(line); phase = .generating; notice = nil
         command("prompt", fields: ["message": wire])
     }
@@ -123,6 +128,7 @@ public final class ChatSession: ObservableObject {
     public func trashHistory(_ conversation: SavedConversation) throws {
         guard canTrashHistory(conversation) else { throw ChatFailure("不能删除当前或正在切换的会话。") }
         try archive.trash(conversation, protecting: currentSessionFile)
+        removedSession.send(conversation.file.lastPathComponent)
     }
 
     private func switchTo(_ file: URL) throws {
@@ -145,7 +151,7 @@ public final class ChatSession: ObservableObject {
         guard phase == .ready, inFlight == nil else { return }
         guard !deliveries.isEmpty else {
             if let prompt = deferredPrompt {
-                deferredPrompt = nil; sendPrompt(prompt.line, wire: prompt.wire)
+                deferredPrompt = nil; sendPrompt(prompt.line, wire: prompt.wire, activityID: prompt.activityID)
             }
             managingDelivery = false
             return
@@ -179,7 +185,10 @@ public final class ChatSession: ObservableObject {
             receivedText = true; progress = "回复中"; notice = nil; lastIssue = nil
         }
         if let activeRow { lines[activeRow].text = text }
-        else if !text.isEmpty { activeRow = lines.count; lines.append(ChatLine("assistant", text)) }
+        else if !text.isEmpty {
+            let line = ChatLine("assistant", text)
+            activeRow = lines.count; streamingReplyID = line.id; lines.append(line)
+        }
         if let activeRow { liveOutput.send((lines[activeRow].id, text, final)) }
     }
     private func receive(_ event: WireEvent) {
@@ -227,8 +236,13 @@ public final class ChatSession: ObservableObject {
         case .start: blocks = [:]; activeRow = nil // retain the previous failure during backoff until real output arrives
         case let .delta(i, part): blocks[i, default: ""] += part; render(blocks.keys.sorted().compactMap { blocks[$0] }.joined(separator: "\n"))
         case let .blockEnd(i, text): blocks[i] = text; render(blocks.keys.sorted().compactMap { blocks[$0] }.joined(separator: "\n"))
-        case let .final(text, reason, error):
-            render(text, final: true); activeRow = nil; blocks = [:]
+        case let .final(text, reason, error, timestamp):
+            render(text, final: true)
+            if let activeRow, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                lines[activeRow].unreadKey = ChatLine.replyKey(text, timestamp: timestamp) ?? lines[activeRow].id.uuidString
+                completedReply.send(lines[activeRow])
+            }
+            activeRow = nil; streamingReplyID = nil; blocks = [:]
             if reason == "error" { let cause = Self.providerIssue(error); lastIssue = cause; warn(cause) }
             if reason == "length" { notice = "已达到模型的回复长度上限。" }
         case let .retry(attempt, maximum, delay, error):

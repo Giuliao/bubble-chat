@@ -56,6 +56,10 @@ final class Composer: ObservableObject {
     @Published var showingRSS = false
     @Published var replyingTo: ActivityMessage?
     @Published var showingSessions = false
+    @Published var reveal: UnreadMessage?
+    @Published var revealingUnread = false
+    @Published var revealedKey: String?
+    var pinsUnreadPosition = false
     private var activeFile: URL?
     private var drafts: [URL: (text: String, quote: ActivityMessage?)] = [:]
 
@@ -75,18 +79,17 @@ struct ChatOverlay: View {
     @ObservedObject var chat: ChatSession
     @ObservedObject var activity: ActivityHistory
     @ObservedObject var prefs: BubblePreferences
+    @ObservedObject var composer: Composer
+    let didReveal: (UnreadMessage) -> Void
     let rssHistory: () -> AnyView
     let settings: () -> Void
     let close: () -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private var backgroundOpacity: Double { prefs.value.chatOpacity(dark: scheme == .dark, reduceTransparency: reduceTransparency) }
-    private var mint: Color {
-        scheme == .dark ? Color(red: 0.55, green: 0.91, blue: 0.78) : Color(red: 0.02, green: 0.39, blue: 0.30)
-    }
+    private var accent: Color { Color(nsColor: prefs.value.accent(dark: scheme == .dark).native) }
     private var panelColor: Color { scheme == .dark ? Color(white: 0.075) : Color(white: 0.99) }
     private var warning: Color { scheme == .dark ? .orange : Color(red: 0.55, green: 0.25, blue: 0.00) }
-    @StateObject private var composer = Composer()
     @FocusState private var editing: Bool
     private var status: String {
         switch chat.phase { case .offline: return "未连接"; case .connecting: return "正在连接"; case .ready: return "已就绪"; case .generating: return chat.progress; case .stopping: return "正在停止" }
@@ -94,9 +97,9 @@ struct ChatOverlay: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(nsImage: BubbleMark.template).renderingMode(.template).foregroundStyle(mint).accessibilityHidden(true)
+                Image(nsImage: BubbleMark.template).renderingMode(.template).foregroundStyle(accent).accessibilityHidden(true)
                 Text("Buble Chat").font(.system(size: 14, weight: .semibold, design: .rounded))
-                Circle().fill(chat.phase == .offline ? Color.orange : mint).frame(width: 5, height: 5)
+                Circle().fill(chat.phase == .offline ? Color.orange : accent).frame(width: 5, height: 5)
                 Text(status).foregroundStyle(.secondary).font(.caption)
                 Spacer()
             }.frame(maxWidth: .infinity).overlay(DragStrip()).overlay(alignment: .trailing) {
@@ -105,7 +108,10 @@ struct ChatOverlay: View {
                     Button { composer.showingSessions.toggle() } label: { Image(systemName: "clock.arrow.circlepath") }
                         .help("会话：查看历史或开启新对话").accessibilityLabel("会话")
                         .popover(isPresented: $composer.showingSessions, arrowEdge: .top) {
-                            ConversationHistory(chat: chat) { composer.showingSessions = false; composer.showingActivity = false }
+                            ConversationHistory(chat: chat, accent: accent) {
+                                composer.showingSessions = false; composer.showingActivity = false
+                                composer.pinsUnreadPosition = false; composer.revealedKey = nil
+                            }
                         }
                     Button(action: close) { Image(systemName: "xmark") }.help("关闭聊天窗口 (⌘W)").accessibilityLabel("关闭聊天窗口")
                 }.buttonStyle(.plain)
@@ -116,10 +122,10 @@ struct ChatOverlay: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 12) {
                         Button("全部") { composer.showingRSS = false }
-                            .foregroundStyle(composer.showingRSS ? Color.secondary : mint)
+                            .foregroundStyle(composer.showingRSS ? Color.secondary : accent)
                             .accessibilityAddTraits(composer.showingRSS ? [] : .isSelected)
                         Button("RSS") { composer.showingRSS = true }
-                            .foregroundStyle(composer.showingRSS ? mint : Color.secondary)
+                            .foregroundStyle(composer.showingRSS ? accent : Color.secondary)
                             .accessibilityAddTraits(composer.showingRSS ? .isSelected : [])
                         Spacer()
                     }.buttonStyle(.plain).font(.caption.weight(.semibold)).padding(.horizontal, 20).padding(.vertical, 4)
@@ -130,6 +136,7 @@ struct ChatOverlay: View {
             }
         }
         .foregroundStyle(.primary)
+        .tint(accent)
         .background {
             ZStack {
                 if prefs.value.chatFrostedGlass && !reduceTransparency && backgroundOpacity < 1 {
@@ -165,19 +172,24 @@ struct ChatOverlay: View {
 
     private func messageTab(_ title: String, showsActivity: Bool, count: Int = 0) -> some View {
         let selected = composer.showingActivity == showsActivity
-        return Button { composer.showingActivity = showsActivity } label: {
+        return Button {
+            if composer.showingActivity != showsActivity {
+                composer.pinsUnreadPosition = false
+                composer.showingActivity = showsActivity
+            }
+        } label: {
             HStack(spacing: 5) {
                 Text(title).font(.system(size: 12, weight: selected ? .semibold : .medium))
                 if count > 0 {
                     Text(count, format: .number).font(.system(size: 10, weight: .medium)).monospacedDigit()
-                        .foregroundStyle(selected ? mint : Color.secondary)
+                        .foregroundStyle(selected ? accent : Color.secondary)
                         .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background((selected ? mint : Color.primary).opacity(0.08), in: Capsule())
+                        .background((selected ? accent : Color.primary).opacity(0.08), in: Capsule())
                 }
             }
-            .foregroundStyle(selected ? mint : Color.secondary)
+            .foregroundStyle(selected ? accent : Color.secondary)
             .padding(.horizontal, 11).frame(height: 26)
-            .background(selected ? mint.opacity(scheme == .dark ? 0.14 : 0.10) : Color.clear, in: Capsule())
+            .background(selected ? accent.opacity(scheme == .dark ? 0.14 : 0.10) : Color.clear, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -199,19 +211,24 @@ struct ChatOverlay: View {
                             ForEach(chat.lines) { line in
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(line.source?.label ?? (line.role == "user" ? "你" : "PI"))
-                                        .font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(line.role == "user" ? .secondary : mint)
+                                        .font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(line.role == "user" ? .secondary : accent)
                                     if let quote = line.quote {
                                         Label { Text(verbatim: quote).lineLimit(2) } icon: { Image(systemName: "quote.opening") }
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
-                                    Text(verbatim: line.text).font(.system(size: 14)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                    unreadLabel(for: line.unreadKey)
+                                    MarkdownMessage(source: line.text, streaming: chat.streamingReplyID == line.id).equatable()
                                 }.padding(.horizontal, 12).padding(.vertical, 9)
                                 .background(Color.primary.opacity(line.role == "user" ? 0.08 : 0.04), in: RoundedRectangle(cornerRadius: 12))
                                 .frame(maxWidth: .infinity, alignment: line.role == "user" ? .trailing : .leading)
+                                .id(line.id)
                             }
                             Color.clear.frame(height: 1).id("bottom")
                         }.padding(12)
-                    }.onAppear { scroll.scrollTo("bottom", anchor: .bottom) }.onChange(of: chat.lines.last) { _ in scroll.scrollTo("bottom", anchor: .bottom) }
+                    }
+                    .onAppear { positionConversation(scroll) }
+                    .onChange(of: composer.reveal) { if $0 != nil { positionConversation(scroll) } }
+                    .onChange(of: chat.lines.last) { _ in positionConversation(scroll) }
                 }
             }
             if let message = chat.notice {
@@ -233,7 +250,7 @@ struct ChatOverlay: View {
                     Button { chat.abort() } label: { Image(systemName: "stop.fill") }.disabled(chat.phase == .stopping).help("停止生成").accessibilityLabel("停止生成")
                 case .offline: Button("重连") { chat.connect() }
                 default:
-                    Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }.disabled(!canSend).foregroundColor(canSend ? mint : .secondary).help("发送").accessibilityLabel("发送")
+                    Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }.disabled(!canSend).foregroundColor(canSend ? accent : .secondary).help("发送").accessibilityLabel("发送")
                 }
             }.buttonStyle(.plain).padding(.horizontal, 12).frame(height: 42)
             .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12)).padding(10)
@@ -249,14 +266,15 @@ struct ChatOverlay: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).padding(.horizontal, 20)
             } else {
+                ScrollViewReader { scroll in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(activity.messages.reversed()) { message in
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
-                                    Text(message.source.label).foregroundStyle(mint)
+                                    Text(message.source.label).foregroundStyle(accent)
                                     if message.source == .rss {
-                                        Button("RSS 历史") { composer.showingRSS = true }.buttonStyle(.plain).foregroundStyle(mint)
+                                        Button("RSS 历史") { composer.showingRSS = true }.buttonStyle(.plain).foregroundStyle(accent)
                                     }
                                     Spacer()
                                     Text(message.date, format: .dateTime.month().day().hour().minute()).foregroundStyle(.secondary)
@@ -266,22 +284,55 @@ struct ChatOverlay: View {
                                         Button("接着聊") {
                                             composer.replyingTo = message
                                             composer.showingActivity = false
-                                        }.buttonStyle(.plain).foregroundStyle(mint)
+                                        }.buttonStyle(.plain).foregroundStyle(accent)
                                             .help("发送时仅引用这一句，不附带观察记录")
                                     }
                                 }.font(.caption2)
-                                Text(verbatim: message.text).font(.system(size: 14)).textSelection(.enabled)
+                                unreadLabel(for: message.id.uuidString)
+                                MarkdownMessage(source: message.text).equatable()
                             }.frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(10).background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                                .id(message.id)
                         }
                     }.padding(12)
                 }.accessibilityLabel("主动消息记录")
+                    .onAppear { positionActivity(scroll) }
+                    .onChange(of: composer.reveal) { if $0 != nil { positionActivity(scroll) } }
+                }
             }
             if let problem = activity.problem {
                 Text(problem).font(.caption).foregroundColor(warning).padding(8)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+    @ViewBuilder private func unreadLabel(for key: String?) -> some View {
+        if let key, composer.reveal?.key == key || composer.revealedKey == key {
+            Label("未读起点", systemImage: "circle.fill").font(.caption2.weight(.semibold)).foregroundStyle(accent)
+        }
+    }
+
+    private func positionConversation(_ scroll: ScrollViewProxy) {
+        if let item = composer.reveal, !composer.showingActivity,
+           let row = chat.lines.first(where: { $0.unreadKey == item.key }) {
+            DispatchQueue.main.async {
+                guard composer.reveal == item, !composer.showingActivity else { return }
+                scroll.scrollTo(row.id, anchor: .top)
+                didReveal(item)
+            }
+        } else if !composer.revealingUnread, !composer.pinsUnreadPosition {
+            scroll.scrollTo("bottom", anchor: .bottom)
+        }
+    }
+
+    private func positionActivity(_ scroll: ScrollViewProxy) {
+        guard let item = composer.reveal, let id = item.activityID else { return }
+        DispatchQueue.main.async {
+            guard composer.reveal == item, composer.showingActivity, !composer.showingRSS else { return }
+            scroll.scrollTo(id, anchor: .top)
+            didReveal(item)
+        }
+    }
+
     private var canSend: Bool { chat.phase == .ready && !composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private func send() {
         guard canSend, chat.send(composer.text, replyingTo: composer.replyingTo) else { return }

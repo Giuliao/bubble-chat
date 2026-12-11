@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import ChatCore
 
 @MainActor final class ConnectionDraft: ObservableObject {
@@ -100,10 +101,17 @@ struct AllSettings: View {
                 }.padding(12)
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }.frame(minWidth: 640, minHeight: 360)
+            .tint(Color(nsColor: prefs.value.accent(dark: colorScheme == .dark).native))
     }
     private var themeSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             themePicker
+            SettingsCard("强调色", symbol: "paintpalette") {
+                accentPicker("浅色模式", dark: false, value: $prefs.value.lightAccent)
+                accentPicker("深色模式", dark: true, value: $prefs.value.darkAccent)
+                Text("用于聊天按钮、选中状态和语音波形。桌面气泡的文字与背景颜色可单独设置。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             SettingsCard("聊天窗口背景", symbol: "macwindow") {
                 Toggle("毛玻璃", isOn: $prefs.value.chatFrostedGlass)
                 opacitySlider("聊天背景不透明度", value: $prefs.value.chatBackgroundOpacity,
@@ -121,6 +129,19 @@ struct AllSettings: View {
                 Text("数值越低，底色越淡；100% 为纯色。开启毛玻璃时，0% 仍保留磨砂效果。文字不受影响。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+        }
+    }
+    private func accentPicker(_ title: String, dark: Bool, value: Binding<BubbleColor?>) -> some View {
+        HStack {
+            ColorPicker(title, selection: Binding(get: {
+                Color(nsColor: prefs.value.accent(dark: dark).native)
+            }, set: { selected in
+                guard let color = NSColor(selected).usingColorSpace(.sRGB) else { return }
+                value.wrappedValue = BubbleColor(color.redComponent, color.greenComponent, color.blueComponent)
+            }), supportsOpacity: false)
+            Spacer()
+            Button("恢复默认") { value.wrappedValue = nil }.disabled(value.wrappedValue == nil)
+                .accessibilityLabel("恢复\(title)强调色")
         }
     }
     private func opacitySlider(_ title: String, value: Binding<Double?>, fallback: Double) -> some View {

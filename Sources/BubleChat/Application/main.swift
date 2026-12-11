@@ -25,6 +25,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     lazy var prefs = BubblePreferences(root: session.root)
     lazy var bubbles = BubblePresenter(prefs: prefs, session: session, log: log)
     lazy var activity = ActivityHistory(root: session.root)
+    private lazy var unread = UnreadMessages(root: session.root)
+    private let composer = Composer()
+    private var unreadObservers = Set<AnyCancellable>()
+    private var pendingReveal = false
+    private var statusDot: BubbleMark.Dot?
+    private var dockArtwork: NSImage?
     private lazy var rssIntegration = RSSIntegration(chat: session)
     private lazy var rss = RSSController(root: session.root, ports: RSSPorts(
         summarize: { [weak self] prompt in
@@ -34,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         deliver: { [weak self] digest, target in await self?.rssIntegration.deliver(digest, to: target) ?? .wait },
         published: { [weak self] digest, target, showBubble in
             guard let self, !self.quitting else { return }
-            self.activity.record(digest.summary, source: .rss, at: digest.created, id: digest.id, sessionName: target)
+            self.recordActivity(digest.summary, source: .rss, at: digest.created, id: digest.id, sessionName: target)
             if showBubble, self.session.currentSessionFile?.lastPathComponent == target {
                 self.bubbles.showMonitorAlert(digest.bubble, trace: digest.id.uuidString)
             }
@@ -50,11 +56,82 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         session.recordDelivery(text, source: source, id: id) { [weak self] recorded in
             guard let self, !self.quitting else { return }
             let sessionName = recorded ? self.session.currentSessionFile?.lastPathComponent : nil
-            let result = self.activity.record(text, source: source, at: date, id: id, sessionName: sessionName)
+            let result = self.recordActivity(text, source: source, at: date, id: id, sessionName: sessionName)
             self.log.note("delivery id=\(trace) source=\(source.rawValue) history=\(result.rawValue) session=\(recorded ? "recorded" : "not_recorded")")
             self.bubbles.showMonitorAlert(text, trace: trace)
         }
     }
+    @discardableResult private func recordActivity(_ text: String, source: ActivityMessage.Source, at date: Date, id: UUID, sessionName: String?) -> ActivityHistory.RecordResult {
+        let result = activity.record(text, source: source, at: date, id: id, sessionName: sessionName)
+        if result != .ignored, panel?.isKeyWindow != true || composer.showingRSS || (!composer.showingActivity && sessionName == nil) || composer.pinsUnreadPosition {
+            unread.receiveActivity(id, sessionName: sessionName)
+        }
+        return result
+    }
+
+    private func watchUnread() {
+        unread.$entries.map { !$0.isEmpty }.removeDuplicates().sink { [weak self] hasUnread in
+            guard let self else { return }
+            self.statusDot?.isHidden = !hasUnread
+            self.statusItem.button?.setAccessibilityLabel(hasUnread ? "Buble Chat，有未读消息" : "Buble Chat")
+            if let icon = self.dockArtwork {
+                NSApp.applicationIconImage = BubbleMark.dockIcon(icon, unread: hasUnread)
+                NSApp.dockTile.display()
+            }
+        }.store(in: &unreadObservers)
+        session.completedReply.sink { [weak self] line in
+            guard let self, self.panel?.isKeyWindow != true || self.composer.showingActivity || self.composer.pinsUnreadPosition else { return }
+            self.unread.receive(line, sessionName: self.session.currentSessionFile?.lastPathComponent)
+        }.store(in: &unreadObservers)
+        session.submittedPrompt.sink { [weak self] id in
+            guard let self, let name = self.session.currentSessionFile?.lastPathComponent else { return }
+            self.composer.pinsUnreadPosition = false; self.composer.revealedKey = nil
+            self.unread.replied(in: name, to: id)
+        }.store(in: &unreadObservers)
+        session.removedSession.sink { [weak self] in self?.unread.removedSession($0) }.store(in: &unreadObservers)
+        session.$phase.combineLatest(session.$managingDelivery).receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.locateUnread()
+        }.store(in: &unreadObservers)
+    }
+
+    private func locateUnread() {
+        guard pendingReveal, panel?.isVisible == true, !composer.showingSessions else { return }
+        guard session.phase != .connecting else { return }
+        let current = session.currentSessionFile?.lastPathComponent
+        for item in unread.entries {
+            if item.sessionName == current, session.lines.contains(where: { $0.unreadKey == item.key }) {
+                composer.showingActivity = false
+            } else if let id = item.activityID, activity.messages.contains(where: { $0.id == id }) {
+                composer.showingActivity = true; composer.showingRSS = false
+            } else if let name = item.sessionName, name != current, let target = session.archive.conversation(named: name) {
+                guard session.canChangeSession else { return }
+                session.resume(target)
+                if session.phase == .connecting { return }
+                continue
+            } else {
+                if session.phase != .offline { unread.discardMissing(item) }
+                continue
+            }
+            pendingReveal = false; composer.reveal = item
+            return
+        }
+        composer.revealingUnread = false
+        // Connecting from a cold launch can temporarily leave the session offline.
+        if session.phase != .offline && session.phase != .generating && session.phase != .stopping && !session.managingDelivery { pendingReveal = false }
+    }
+
+    private func didReveal(_ item: UnreadMessage) {
+        guard composer.reveal == item, panel.isVisible else { return }
+        composer.pinsUnreadPosition = true
+        if composer.showingActivity, item.activityID != nil {
+            unread.readActivities(Set(activity.messages.map(\.id)))
+        } else if let name = item.sessionName {
+            unread.readConversation(name, matching: Set(session.lines.compactMap(\.unreadKey)))
+        }
+        composer.revealedKey = item.key
+        composer.reveal = nil; composer.revealingUnread = false
+    }
+
     lazy var selectionReview = SelectionReview(root: session.root)
     private var preferencesWindow: NSWindow?
     private var diagnosticsWindow: NSWindow?
@@ -109,6 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") as? String,
            let url = Bundle.main.url(forResource: name, withExtension: nil),
            let icon = NSImage(contentsOf: url), icon.isValid {
+            dockArtwork = icon
             NSApp.applicationIconImage = icon
             NSApp.dockTile.display()
             log.note("app dock_icon=applied")
@@ -128,7 +206,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         menu.addItem(appItem); appItem.submenu = appMenu; menu.addItem(editItem); editItem.submenu = edit; NSApp.mainMenu = menu
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = BubbleMark.template
-        statusItem.button?.toolTip = "Buble Chat"
+        if let button = statusItem.button {
+            let y = button.isFlipped ? button.bounds.minY + 3 : button.bounds.maxY - 9
+            let dot = BubbleMark.Dot(frame: CGRect(x: button.bounds.maxX - 10, y: y, width: 6, height: 6))
+            dot.autoresizingMask = [.minXMargin, button.isFlipped ? .maxYMargin : .minYMargin]
+            dot.isHidden = true; button.addSubview(dot); statusDot = dot
+        }
         let actions = statusMenu
         for (title, selector) in [("显示 / 隐藏聊天", #selector(toggle)), ("设置…", #selector(settings)), ("诊断日志…", #selector(openDiagnostics)), ("打开配置目录", #selector(openConfig)), ("退出 Buble Chat", #selector(quit))] {
             if selector == #selector(settings) || selector == #selector(quit) { actions.addItem(.separator()) }
@@ -145,9 +228,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         panel.isFloatingPanel = true; panel.level = .floating; panel.hidesOnDeactivate = false
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.isReleasedWhenClosed = false
         panel.title = "Buble Chat"; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let chatHost = NSHostingView(rootView: ChatOverlay(chat: session, activity: activity, prefs: prefs, rssHistory: { [rss] in AnyView(RSSHistoryView(rss: rss)) }, settings: { [weak self] in self?.settings() }, close: { [weak self] in self?.panel.performClose(nil) }))
+        let chatHost = NSHostingView(rootView: ChatOverlay(chat: session, activity: activity, prefs: prefs, composer: composer, didReveal: { [weak self] in self?.didReveal($0) }, rssHistory: { [rss] in AnyView(RSSHistoryView(rss: rss)) }, settings: { [weak self] in self?.settings() }, close: { [weak self] in self?.panel.performClose(nil) }))
         chatHost.sizingOptions = [] // AppKit owns the resize limits, not the current SwiftUI page.
         panel.contentView = chatHost
+        watchUnread()
         // Do not activate or order the chat panel on screen during launch.
         session.connect(); monitors.start(); companion.start(); voice.start(); rss.start()
         NSApp.servicesProvider = self
@@ -173,7 +257,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func show() {
+        pendingReveal = !unread.entries.isEmpty
+        composer.reveal = nil; composer.revealedKey = nil; composer.showingSessions = false
+        composer.revealingUnread = pendingReveal; composer.pinsUnreadPosition = false
         NSApp.activate(ignoringOtherApps: true); panel.alphaValue = 0; panel.makeKeyAndOrderFront(nil)
+        locateUnread()
         NSAnimationContext.runAnimationGroup { context in context.duration = 0.15; panel.animator().alphaValue = 1 }
     }
     @objc func toggle() { if panel.isVisible { panel.performClose(nil) } else { show() } }

@@ -47,6 +47,15 @@ struct NativeMenuTrackingTests {
     }
     #endif
 
+    @Test func repeatClickHitAreaFollowsTheActualFullScreenAnchor() {
+        let glyph = CGRect(x: 870, y: 874, width: 24, height: 24)
+        #expect(StatusMenuPlacement.hitFrame(icon: glyph, click: CGPoint(x: 882, y: 888)) == glyph)
+        let activeBarClick = CGPoint(x: -230, y: 1080)
+        let target = StatusMenuPlacement.hitFrame(icon: glyph, click: activeBarClick)
+        #expect(target.contains(activeBarClick))
+        #expect(!target.contains(CGPoint(x: activeBarClick.x + 26, y: activeBarClick.y)))
+    }
+
     @MainActor @Test func menuIsOwnedByTheStatusItemAndKeepsItsActionTarget() throws {
         let app = NSApplication.shared
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)

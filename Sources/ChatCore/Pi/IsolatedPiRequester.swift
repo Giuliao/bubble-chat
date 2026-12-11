@@ -40,7 +40,7 @@ public final class IsolatedPiRequester {
                     else if data["disposition"] as? String == "handled" { finish("rpc_handled_without_reply") }
                     else { trace("rpc_accepted") }
                 case .retry: trace("provider_retry")
-                case let .final(text, reason, error):
+                case let .final(text, reason, error, _):
                     if reason == "stop" {
                         switch self?.output {
                         case .structured:

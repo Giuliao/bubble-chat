@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Pi frames on LF bytes, not all Unicode line separators. Keep an incomplete UTF-8 character untouched.
 struct LineFramer {
@@ -21,15 +22,24 @@ public struct ChatLine: Identifiable, Equatable {
     public var text: String
     public let quote: String?
     public let source: ActivityMessage.Source?
+    public internal(set) var unreadKey: String?
     public init(_ role: String, _ text: String, quote: String? = nil, source: ActivityMessage.Source? = nil, id: UUID = UUID()) {
         self.id = id; self.role = role; self.text = text; self.quote = quote; self.source = source
+        unreadKey = source == nil ? nil : id.uuidString
+    }
+    static func replyKey(_ text: String, timestamp: Double?) -> String? {
+        guard let timestamp, timestamp.isFinite else { return nil }
+        return SHA256.hash(data: Data("\(timestamp)\n\(text)".utf8)).description
     }
     static func fromPi(_ message: Object) -> Self? {
         let text = textContent(message)
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         switch message["role"] as? String {
         case "user": return restored("user", text)
-        case "assistant": return restored("assistant", text)
+        case "assistant":
+            var line = restored("assistant", text)
+            line.unreadKey = replyKey(text, timestamp: message["timestamp"] as? Double)
+            return line
         case "custom" where message["customType"] as? String == "buble-delivery":
             guard let details = message["details"] as? Object, let source = details["source"] as? String,
                   let kind = ActivityMessage.Source(rawValue: source), let value = details["id"] as? String,
@@ -62,7 +72,7 @@ func textContent(_ message: Object) -> String {
 }
 
 enum WireEvent {
-    case response(String, Bool, String?, Object), start, delta(Int, String), blockEnd(Int, String), final(String, String?, String?), settled(Bool), retry(Int?, Int?, Int?, String?), retryFailed(String?), ignored
+    case response(String, Bool, String?, Object), start, delta(Int, String), blockEnd(Int, String), final(String, String?, String?, Double?), settled(Bool), retry(Int?, Int?, Int?, String?), retryFailed(String?), ignored
     case delivery(ChatLine)
     static func decode(_ bytes: Data) throws -> Self {
         guard let obj = try JSONSerialization.jsonObject(with: bytes) as? Object, let type = obj["type"] as? String else { throw ChatFailure("无效的 pi RPC 记录。") }
@@ -77,7 +87,7 @@ enum WireEvent {
             return .ignored
         case "message_end" where msg["role"] as? String == "custom":
             return ChatLine.fromPi(msg).map(Self.delivery) ?? .ignored
-        case "message_end" where msg["role"] as? String == "assistant": return .final(textContent(msg), msg["stopReason"] as? String, msg["errorMessage"] as? String)
+        case "message_end" where msg["role"] as? String == "assistant": return .final(textContent(msg), msg["stopReason"] as? String, msg["errorMessage"] as? String, msg["timestamp"] as? Double)
         case "auto_retry_start": return .retry(obj["attempt"] as? Int, obj["maxAttempts"] as? Int, obj["delayMs"] as? Int, obj["errorMessage"] as? String)
         case "auto_retry_end" where obj["success"] as? Bool == false: return .retryFailed(obj["finalError"] as? String)
         case "agent_settled": return .settled(obj["aborted"] as? Bool ?? false)

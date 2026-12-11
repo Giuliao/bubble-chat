@@ -8,6 +8,11 @@ public enum StatusMenuPlacement {
         item.menu = menu
     }
 
+    static func hitFrame(icon: CGRect, click: CGPoint?) -> CGRect {
+        guard let click, !icon.insetBy(dx: -2, dy: -2).contains(click) else { return icon }
+        return CGRect(x: click.x - icon.width / 2, y: click.y - icon.height / 2, width: icon.width, height: icon.height)
+    }
+
     static func overlayFrame(icon: CGRect, click: CGPoint?, size: CGSize, screen: CGRect, usable: CGRect) -> CGRect {
         let hit = click.flatMap { screen.contains($0) && !icon.insetBy(dx: -2, dy: -2).contains($0) ? $0 : nil }
         let centerX = hit?.x ?? icon.midX

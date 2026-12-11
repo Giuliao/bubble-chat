@@ -21,6 +21,11 @@ public enum AppTheme: String, Codable, CaseIterable {
 
 public struct BubbleOptions: Codable, Equatable {
     public var theme: AppTheme = .system
+    public var lightAccent: BubbleColor?
+    public var darkAccent: BubbleColor?
+    public func accent(dark: Bool) -> BubbleColor {
+        (dark ? darkAccent : lightAccent)?.normalized ?? (dark ? BubbleColor(0.57, 0.72, 1) : BubbleColor(0.16, 0.35, 0.72))
+    }
     public var customBubbleColors = false
     public var chatBackgroundOpacity: Double?
     public var bubbleBackgroundOpacity: Double?
@@ -49,6 +54,8 @@ public struct BubbleOptions: Codable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         theme = (try c.decodeIfPresent(String.self, forKey: .theme)).flatMap(AppTheme.init(rawValue:)) ?? .system
+        lightAccent = try? c.decodeIfPresent(BubbleColor.self, forKey: .lightAccent)
+        darkAccent = try? c.decodeIfPresent(BubbleColor.self, forKey: .darkAccent)
         chatBackgroundOpacity = try c.decodeIfPresent(Double.self, forKey: .chatBackgroundOpacity)
         bubbleBackgroundOpacity = try c.decodeIfPresent(Double.self, forKey: .bubbleBackgroundOpacity)
         chatFrostedGlass = try c.decodeIfPresent(Bool.self, forKey: .chatFrostedGlass) ?? false
@@ -102,6 +109,7 @@ public struct BubbleOptions: Codable, Equatable {
         copy.maxTextWidth = maxTextWidth.map { Self.clamp($0, to: Self.textWidthRange, fallback: Self.defaultCustomTextWidth) }
         copy.chatBackgroundOpacity = chatBackgroundOpacity.flatMap { $0.isFinite ? Self.clamp($0, to: Self.backgroundOpacityRange, fallback: 1) : nil }
         copy.bubbleBackgroundOpacity = bubbleBackgroundOpacity.flatMap { $0.isFinite ? Self.clamp($0, to: Self.backgroundOpacityRange, fallback: 1) : nil }
+        copy.lightAccent = lightAccent?.normalized; copy.darkAccent = darkAccent?.normalized
         copy.bezelColor = bezelColor.normalized; copy.textColor = textColor.normalized
         return copy
     }

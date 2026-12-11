@@ -12,6 +12,7 @@ private final class HistoryState: ObservableObject {
 
 struct ConversationHistory: View {
     @ObservedObject var chat: ChatSession
+    let accent: Color
     let dismiss: () -> Void
     @StateObject private var state = HistoryState()
     private var conversations: [SavedConversation] { state.conversations }
@@ -40,7 +41,7 @@ struct ConversationHistory: View {
                                         .font(.callout)
                                     Text(entry.updatedAt, format: .dateTime.year()).font(.caption2).foregroundStyle(.secondary)
                                 }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                                    .background(selected == entry ? Color.accentColor.opacity(0.16) : .clear,
+                                    .background(selected == entry ? accent.opacity(0.16) : .clear,
                                                 in: RoundedRectangle(cornerRadius: 7))
                             }.buttonStyle(.plain)
                         }
@@ -65,7 +66,7 @@ struct ConversationHistory: View {
                                         Text(line.source?.label ?? (line.role == "user" ? "你" : "PI"))
                                             .font(.caption2.bold()).foregroundStyle(.secondary)
                                         if let quote = line.quote { Text(verbatim: quote).font(.caption).foregroundStyle(.secondary) }
-                                        Text(verbatim: line.text).font(.callout).textSelection(.enabled)
+                                        MarkdownMessage(source: line.text).equatable()
                                     }
                                 }
                             }.frame(maxWidth: .infinity, alignment: .leading)
