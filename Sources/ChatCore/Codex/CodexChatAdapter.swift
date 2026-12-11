@@ -21,33 +21,21 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
         "memories", "goals", "remote_plugin", "tool_suggest", "code_mode", "sleep_tool", "remote_control", "skill_mcp_dependency_install", "shell_snapshot"]
 
     init(root: URL, environment: [String: String]) throws {
-        let config = try Configuration.prepare(at: root)
+        var config = try Configuration.prepare(at: root)
         model = config.codexModel
-        let home = environment["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path
-        let dirs = (environment["PATH"] ?? "").split(separator: ":").map(String.init).filter { $0.hasPrefix("/") } +
-            [home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
-        let paths = config.codexPath.map { [($0 as NSString).expandingTildeInPath] } ?? dirs.map { $0 + "/codex" }
-        guard let path = paths.first(where: { path in
-            var directory: ObjCBool = false
-            return path.hasPrefix("/") && FileManager.default.fileExists(atPath: path, isDirectory: &directory) &&
-                !directory.boolValue && FileManager.default.isExecutableFile(atPath: path)
-        }) else { throw ChatFailure("找不到 Codex CLI，请在 Agent 连接中填写可执行文件的绝对路径。") }
+        let managed = CodexSetup.usesManagedProfile(config.codexHome, at: root)
+        if managed {
+            try CodexSetup.validate(at: root)
+            config.codexHome = CodexSetup.directory(at: root).path
+        }
+        process = try CodexCLI.process(configuration: config, environment: environment)
         let work = root.appendingPathComponent("codex-workspace", isDirectory: true)
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        process = Process(); process.executableURL = URL(fileURLWithPath: path); process.currentDirectoryURL = work
-        var env = environment; env["PATH"] = dirs.joined(separator: ":")
-        if let home = config.codexHome {
-            let path = (home as NSString).expandingTildeInPath
-            var directory: ObjCBool = false
-            guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue else {
-                throw ChatFailure("Codex 配置目录不存在或不是绝对路径。")
-            }
-            env["CODEX_HOME"] = path
-        }
-        process.environment = env
+        process.currentDirectoryURL = work
         let overrides = ["web_search=\"disabled\"", "notify=[]", "allow_login_shell=false", "project_doc_max_bytes=0",
                          "sandbox_mode=\"read-only\"", "approval_policy=\"never\"", "include_environment_context=false"]
         process.arguments = ["app-server", "--listen", "stdio://"] + Self.disabled.flatMap { ["--disable", $0] } + overrides.flatMap { ["-c", $0] }
+        if managed { CodexSetup.applyManagedLogin(to: process) }
         super.init()
     }
 
@@ -81,7 +69,7 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
                   servers.values.allSatisfy({ ($0 as? Object)?["enabled"] as? Bool == false }),
                   config["web_search"] as? String == "disabled", config["allow_login_shell"] as? Bool == false,
                   (config["notify"] as? [String])?.isEmpty == true else {
-                self.fail("无法确认 Codex 仅聊天模式。请检查 CLI 的 MCP 和工具配置，或选择独立、已登录的 Codex 配置目录；未发送聊天内容。")
+                self.fail("无法确认 Codex 仅聊天模式。可在下方启用 Buble Chat 专用配置，或检查自定义目录的 MCP 和工具配置；未发送聊天内容。")
                 return
             }
             self.openThread()

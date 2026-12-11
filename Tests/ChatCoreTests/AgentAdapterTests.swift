@@ -114,10 +114,9 @@ import Testing
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         var config = try Configuration.prepare(at: root)
         defer { try? FileManager.default.removeItem(at: root) }
-        let home = root.appendingPathComponent("codex-profile")
-        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        config.codexHome = home.path; config.codexPath = ProcessInfo.processInfo.environment["BUBLE_TEST_CODEX"]
+        config.codexPath = ProcessInfo.processInfo.environment["BUBLE_TEST_CODEX"]
         try config.saveConnection(at: root)
+        try CodexSetup.prepare(at: root, environment: ["HOME": root.path, "PATH": "/usr/bin:/bin"])
         let archive = SessionArchive(root: root), file = try archive.makeEmpty()
         let original = [ChatLine("user", "fixture question"), ChatLine("assistant", "fixture answer")]
         try archive.saveCanonical(original, for: file); try archive.remember(file)

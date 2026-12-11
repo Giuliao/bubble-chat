@@ -44,6 +44,21 @@ public struct Configuration: Decodable, Equatable {
         try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]).write(to: file, options: .atomic)
     }
 
+    /// Change only the profile pointer, preserving the current on-disk connection options.
+    static func saveCodexHome(_ home: String, at root: URL) throws {
+        let file = root.appendingPathComponent("app.json")
+        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) == nil else {
+            throw ChatFailure("应用配置文件不能使用符号链接。")
+        }
+        let data = try Data(contentsOf: file)
+        guard var json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw ChatFailure("app.json 不是有效的配置对象，未写入。")
+        }
+        if json["codexHome"] as? String == home { return }
+        json["codexHome"] = home
+        try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]).write(to: file, options: .atomic)
+    }
+
     public func launch(root: URL, environment: [String: String] = ProcessInfo.processInfo.environment, isolatedAdvice: Bool = false) throws -> Process {
         try launch(root: root, environment: environment, isolatedAdvice: isolatedAdvice, sessionFile: nil, bridgeToken: nil)
     }

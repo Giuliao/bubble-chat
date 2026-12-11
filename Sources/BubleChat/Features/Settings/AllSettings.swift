@@ -12,6 +12,12 @@ import ChatCore
     @Published var codexModel = ""
     @Published private(set) var message = ""
     @Published private(set) var isError = false
+    enum CodexLoginState: Equatable {
+        case idle, checking, authorizing, authorized, unavailable, failed(String)
+        var busy: Bool { self == .checking || self == .authorizing }
+    }
+    @Published private(set) var codexLogin: CodexLoginState = .idle
+    private let loginProcess = CodexLoginProcess()
     private var saved: Configuration?
     private let root: URL
     init(root: URL) {
@@ -33,7 +39,7 @@ import ChatCore
     }
     var canSave: Bool { saved != nil && edited != saved }
     func save() {
-        guard let c = edited else { return }
+        guard !codexLogin.busy, let c = edited else { return }
         do {
             for (backend, path) in [("Pi", c.piPath), ("Codex", c.codexPath)] {
                 guard let p = path else { continue }
@@ -45,9 +51,63 @@ import ChatCore
                 var dir: ObjCBool = false; let s = (p as NSString).expandingTildeInPath
                 guard s.hasPrefix("/"), FileManager.default.fileExists(atPath: s, isDirectory: &dir), dir.boolValue else { throw ChatFailure("\(backend) 配置目录不存在，请检查路径。") }
             }
+            let loginChanged = saved?.codexPath != c.codexPath || saved?.codexHome != c.codexHome
             try c.saveConnection(at: root); saved = c; isError = false; message = "连接设置已保存，下次连接生效。"
+            if loginChanged { codexLogin = .idle; refreshCodexLogin() }
         } catch { isError = true; message = error.localizedDescription }
     }
+
+    var usesDedicatedCodex: Bool { CodexSetup.usesManagedProfile(saved?.codexHome, at: root) }
+    var hasUnsavedCodexPath: Bool { edited?.codexPath != saved?.codexPath }
+    var hasUnsavedCodexHome: Bool { edited?.codexHome != saved?.codexHome }
+
+    func prepareDedicatedCodex() {
+        guard saved != nil, !codexLogin.busy, !hasUnsavedCodexPath else { return }
+        do {
+            try CodexSetup.prepare(at: root)
+            saved = try Configuration.prepare(at: root)
+            codexHome = saved?.codexHome ?? ""
+            isError = false; message = "已选择 Buble Chat 专用 Codex 配置。"
+            refreshCodexLogin(offerLogin: true)
+        } catch { codexLogin = .failed(error.localizedDescription) }
+    }
+
+    func refreshCodexLogin(offerLogin: Bool = false) {
+        guard usesDedicatedCodex, !codexLogin.busy else { return }
+        codexLogin = .checking
+        do {
+            try loginProcess.start(.status, at: root) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .exited(0): self.codexLogin = .authorized
+                case .exited(1):
+                    self.codexLogin = .unavailable
+                    if offerLogin { self.authorizeCodex() }
+                case .timedOut: self.codexLogin = .failed("检查登录状态超时，请重试。")
+                case .cancelled: self.codexLogin = .idle
+                default: self.codexLogin = .failed("无法确认 Codex 登录状态。请检查 CLI 后重试。")
+                }
+            }
+        } catch { codexLogin = .failed(error.localizedDescription) }
+    }
+
+    func authorizeCodex() {
+        guard usesDedicatedCodex, !codexLogin.busy, !hasUnsavedCodexPath, !hasUnsavedCodexHome else { return }
+        codexLogin = .authorizing
+        do {
+            try loginProcess.start(.login, at: root) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .exited(0): self.codexLogin = .idle; self.refreshCodexLogin()
+                case .cancelled: self.codexLogin = .unavailable
+                case .timedOut: self.codexLogin = .failed("网页登录超时，可以重新发起。")
+                default: self.codexLogin = .failed("网页登录未完成。请确认浏览器和网络可用，再重试。")
+                }
+            }
+        } catch { codexLogin = .failed(error.localizedDescription) }
+    }
+
+    func cancelCodexLogin() { loginProcess.cancel() }
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
@@ -103,7 +163,7 @@ struct AllSettings: View {
                         case .monitors: MonitorSettings(monitor: monitor, draft: coordinates)
                         case .companion: CompanionSettings(companion: companion)
                         case .rss: rssPage()
-                        case .connection: piSection
+                        case .connection: connectionSection
                         }
                     }.frame(maxWidth: .infinity, alignment: .topLeading).padding(18)
                 }.id(navigation.page)
@@ -187,21 +247,60 @@ struct AllSettings: View {
             if let problem = prefs.problem { Text(problem).font(.caption).foregroundStyle(.orange) }
         }
     }
-    private var piSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    @ViewBuilder private var codexLoginStatus: some View {
+        switch connection.codexLogin {
+        case .checking:
+            ProgressView("正在检查登录状态…").controlSize(.small)
+        case .authorizing:
+            ProgressView("请在默认浏览器完成授权…").controlSize(.small)
+        case .authorized:
+            Label("专用配置已登录", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.caption)
+        case .unavailable:
+            Text("专用配置尚未登录").foregroundStyle(.secondary).font(.caption)
+        case .failed(let message):
+            Text(message).foregroundStyle(.orange).font(.caption)
+        case .idle:
+            Text(connection.usesDedicatedCodex ? "专用配置 · 等待检查" : "尚未启用专用配置")
+                .foregroundStyle(.secondary).font(.caption)
+        }
+    }
+
+    private var connectionSection: some View {
+        let selected = navigation.selectedAgent ?? chat.agentID
+        let needsCodexLogin = selected == "codex" && connection.usesDedicatedCodex && connection.codexLogin != .authorized
+        return VStack(alignment: .leading, spacing: 12) {
         SettingsCard("Agent 连接", symbol: "terminal") {
-            Picker("聊天后端", selection: Binding(get: { navigation.selectedAgent ?? chat.agentID }, set: { navigation.selectedAgent = $0 })) {
+            Picker("聊天后端", selection: Binding(get: { selected }, set: { navigation.selectedAgent = $0 })) {
                 ForEach(chat.availableAgents, id: \.id) { agent in Text(agent.name).tag(agent.id) }
             }
             HStack {
                 Text("当前：\(chat.agentName) · 仅同步打开的会话").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("切换后端") { _ = chat.switchAgent(navigation.selectedAgent ?? chat.agentID) }
-                    .disabled((navigation.selectedAgent ?? chat.agentID) == chat.agentID || !(chat.canChangeSession || chat.phase == .offline))
+                Button(selected == chat.agentID ? "重新连接" : "切换后端") { _ = chat.switchAgent(selected) }
+                    .disabled((selected == chat.agentID && chat.phase != .offline) ||
+                              !(chat.canChangeSession || chat.phase == .offline) || needsCodexLogin ||
+                              (selected == "codex" && (connection.hasUnsavedCodexHome || connection.hasUnsavedCodexPath)))
+            }
+            if needsCodexLogin && selected != chat.agentID {
+                Text("完成下方 Codex 登录后即可切换，当前会话会保留。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             if chat.phase == .connecting { ProgressView("正在连接并同步当前对话…").controlSize(.small) }
             if let notice = chat.notice { Text(notice).font(.caption).foregroundStyle(.orange) }
         }
+        if selected == "codex" { codexSection; piSection }
+        else { piSection; codexSection }
+        HStack {
+            Text(connection.message.isEmpty ? "留空沿用默认值；保存后下次连接生效。" : connection.message)
+                .font(.caption).foregroundColor(connection.isError ? .orange : .secondary)
+            Spacer()
+            Button("保存连接设置") { connection.save() }
+                .disabled(!connection.canSave || connection.codexLogin.busy || chat.phase == .connecting)
+        }
+        }
+    }
+
+    private var piSection: some View {
         SettingsCard("Pi", symbol: "terminal") {
             Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 5) {
                 GridRow { Text("可执行文件"); TextField("自动查找 pi", text: $connection.path).accessibilityLabel("pi 可执行文件") }
@@ -210,21 +309,43 @@ struct AllSettings: View {
             }
             Toggle("加载受信任的 pi 扩展", isOn: $connection.extensions).help("扩展可执行本机代码；默认关闭。")
         }
+    }
+
+    private var codexSection: some View {
         SettingsCard("Codex", symbol: "terminal") {
-            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 5) {
-                GridRow { Text("可执行文件"); TextField("自动查找 codex", text: $connection.codexPath) }
-                GridRow { Text("配置目录"); TextField("沿用 CLI 已登录的配置目录", text: $connection.codexHome) }
-                GridRow { Text("模型"); TextField("沿用 CLI 默认模型", text: $connection.codexModel) }
+            Text("使用 Buble Chat 专用配置，不改动终端 Codex 的配置、MCP 或登录。")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                codexLoginStatus
+                Spacer()
+                if connection.codexLogin == .authorizing {
+                    Button("取消登录") { connection.cancelCodexLogin() }
+                } else if !connection.usesDedicatedCodex {
+                    Button("启用专用配置并登录…") { connection.prepareDedicatedCodex() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(connection.codexLogin.busy || connection.hasUnsavedCodexPath || chat.phase == .connecting)
+                } else if !connection.codexLogin.busy {
+                    Button("检查登录状态") { connection.refreshCodexLogin() }
+                    if connection.codexLogin != .authorized {
+                        Button("在浏览器登录…") { connection.authorizeCodex() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(connection.hasUnsavedCodexPath || connection.hasUnsavedCodexHome || chat.phase == .connecting)
+                    }
+                }
+            }
+            if connection.hasUnsavedCodexPath || connection.hasUnsavedCodexHome {
+                Text("登录和切换使用已保存的设置。修改可执行文件或自定义目录后，请先保存。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            DisclosureGroup("高级设置") {
+                Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 5) {
+                    GridRow { Text("可执行文件"); TextField("自动查找 codex", text: $connection.codexPath).accessibilityLabel("Codex 可执行文件") }
+                    GridRow { Text("配置目录"); TextField("沿用 CLI 的默认配置目录", text: $connection.codexHome).accessibilityLabel("Codex 配置目录") }
+                    GridRow { Text("模型"); TextField("沿用 CLI 默认模型", text: $connection.codexModel).accessibilityLabel("Codex 模型") }
+                }.padding(.top, 4).disabled(connection.codexLogin.busy)
             }
             Text("仅文本聊天；不会调用本机工具。RSS 和主动提醒的独立总结仍使用 Pi。")
                 .font(.caption).foregroundStyle(.secondary)
-        }
-        HStack {
-            Text(connection.message.isEmpty ? "留空沿用默认值；保存后下次连接生效。" : connection.message)
-                .font(.caption).foregroundColor(connection.isError ? .orange : .secondary)
-            Spacer()
-            Button("保存连接设置") { connection.save() }.disabled(!connection.canSave)
-        }
-        }
+        }.onAppear { if connection.codexLogin == .idle { connection.refreshCodexLogin() } }
     }
 }
