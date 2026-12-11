@@ -7,19 +7,27 @@ import ChatCore
     @Published var model = ""
     @Published var profile = ""
     @Published var extensions = false
+    @Published var codexPath = ""
+    @Published var codexHome = ""
+    @Published var codexModel = ""
     @Published private(set) var message = ""
     @Published private(set) var isError = false
     private var saved: Configuration?
     private let root: URL
     init(root: URL) {
         self.root = root
-        do { let c = try Configuration.prepare(at: root); saved = c; path = c.piPath ?? ""; model = c.model ?? ""; profile = c.piAgentDir ?? ""; extensions = c.loadPiExtensions == true }
+        do {
+            let c = try Configuration.prepare(at: root); saved = c
+            path = c.piPath ?? ""; model = c.model ?? ""; profile = c.piAgentDir ?? ""; extensions = c.loadPiExtensions == true
+            codexPath = c.codexPath ?? ""; codexHome = c.codexHome ?? ""; codexModel = c.codexModel ?? ""
+        }
         catch { message = error.localizedDescription; isError = true }
     }
     private var edited: Configuration? {
         guard var c = saved else { return nil }
         func optional(_ text: String) -> String? { let t = text.trimmingCharacters(in: .whitespacesAndNewlines); return t.isEmpty ? nil : t }
         c.piPath = optional(path); c.piAgentDir = optional(profile); c.model = optional(model)
+        c.codexPath = optional(codexPath); c.codexHome = optional(codexHome); c.codexModel = optional(codexModel)
         if (c.loadPiExtensions == true) != extensions { c.loadPiExtensions = extensions }
         return c
     }
@@ -27,12 +35,15 @@ import ChatCore
     func save() {
         guard let c = edited else { return }
         do {
-            if let p = c.piPath {
+            for (backend, path) in [("Pi", c.piPath), ("Codex", c.codexPath)] {
+                guard let p = path else { continue }
                 let s = (p as NSString).expandingTildeInPath; var dir: ObjCBool = false
-                guard s.hasPrefix("/"), FileManager.default.fileExists(atPath: s, isDirectory: &dir), !dir.boolValue, FileManager.default.isExecutableFile(atPath: s) else { throw ChatFailure("pi 路径需指向可执行文件。") }
+                guard s.hasPrefix("/"), FileManager.default.fileExists(atPath: s, isDirectory: &dir), !dir.boolValue, FileManager.default.isExecutableFile(atPath: s) else { throw ChatFailure("\(backend) 路径需指向可执行文件。") }
             }
-            if let p = c.piAgentDir { var dir: ObjCBool = false; let s = (p as NSString).expandingTildeInPath
-                guard s.hasPrefix("/"), FileManager.default.fileExists(atPath: s, isDirectory: &dir), dir.boolValue else { throw ChatFailure("配置目录不存在，请检查路径。") }
+            for (backend, path) in [("Pi", c.piAgentDir), ("Codex", c.codexHome)] {
+                guard let p = path else { continue }
+                var dir: ObjCBool = false; let s = (p as NSString).expandingTildeInPath
+                guard s.hasPrefix("/"), FileManager.default.fileExists(atPath: s, isDirectory: &dir), dir.boolValue else { throw ChatFailure("\(backend) 配置目录不存在，请检查路径。") }
             }
             try c.saveConnection(at: root); saved = c; isError = false; message = "连接设置已保存，下次连接生效。"
         } catch { isError = true; message = error.localizedDescription }
@@ -40,7 +51,7 @@ import ChatCore
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case theme = "外观", voice = "语音输入", appearance = "文字与颜色", placement = "位置与打字", timing = "显示时间", monitors = "主动提醒", companion = "随口聊", rss = "RSS 订阅", connection = "pi 连接"
+    case theme = "外观", voice = "语音输入", appearance = "文字与颜色", placement = "位置与打字", timing = "显示时间", monitors = "主动提醒", companion = "随口聊", rss = "RSS 订阅", connection = "Agent 连接"
     var id: Self { self }
     var isBubble: Bool { self == .appearance || self == .placement || self == .timing }
     var icon: String {
@@ -48,7 +59,10 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     }
 }
 
-private final class PreferencesNavigation: ObservableObject { @Published var page: SettingsPage? = .theme }
+private final class PreferencesNavigation: ObservableObject {
+    @Published var page: SettingsPage? = .theme
+    @Published var selectedAgent: String?
+}
 
 struct AllSettings: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -61,6 +75,7 @@ struct AllSettings: View {
     let voice: VoiceInput
     let rssPage: () -> AnyView
     @ObservedObject var connection: ConnectionDraft
+    @ObservedObject var chat: ChatSession
     let preview, openFolder, openDiagnostics: () -> Void
     var body: some View {
         HStack(spacing: 0) {
@@ -173,14 +188,43 @@ struct AllSettings: View {
         }
     }
     private var piSection: some View {
-        SettingsCard("pi 连接", symbol: "terminal") {
+        VStack(alignment: .leading, spacing: 12) {
+        SettingsCard("Agent 连接", symbol: "terminal") {
+            Picker("聊天后端", selection: Binding(get: { navigation.selectedAgent ?? chat.agentID }, set: { navigation.selectedAgent = $0 })) {
+                ForEach(chat.availableAgents, id: \.id) { agent in Text(agent.name).tag(agent.id) }
+            }
+            HStack {
+                Text("当前：\(chat.agentName) · 仅同步打开的会话").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("切换后端") { _ = chat.switchAgent(navigation.selectedAgent ?? chat.agentID) }
+                    .disabled((navigation.selectedAgent ?? chat.agentID) == chat.agentID || !(chat.canChangeSession || chat.phase == .offline))
+            }
+            if chat.phase == .connecting { ProgressView("正在连接并同步当前对话…").controlSize(.small) }
+            if let notice = chat.notice { Text(notice).font(.caption).foregroundStyle(.orange) }
+        }
+        SettingsCard("Pi", symbol: "terminal") {
             Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 5) {
                 GridRow { Text("可执行文件"); TextField("自动查找 pi", text: $connection.path).accessibilityLabel("pi 可执行文件") }
                 GridRow { Text("配置目录"); TextField("沿用 pi 的配置目录", text: $connection.profile).accessibilityLabel("pi 配置目录") }
                 GridRow { Text("模型"); TextField("默认模型，或 provider/model", text: $connection.model).accessibilityLabel("pi 模型") }
             }
             Toggle("加载受信任的 pi 扩展", isOn: $connection.extensions).help("扩展可执行本机代码；默认关闭。")
-            HStack { Text(connection.message.isEmpty ? "留空沿用默认值；保存后下次连接生效。" : connection.message).font(.caption).foregroundColor(connection.isError ? .orange : .secondary); Spacer(); Button("保存连接设置") { connection.save() }.disabled(!connection.canSave) }
+        }
+        SettingsCard("Codex", symbol: "terminal") {
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 5) {
+                GridRow { Text("可执行文件"); TextField("自动查找 codex", text: $connection.codexPath) }
+                GridRow { Text("配置目录"); TextField("沿用 CLI 已登录的配置目录", text: $connection.codexHome) }
+                GridRow { Text("模型"); TextField("沿用 CLI 默认模型", text: $connection.codexModel) }
+            }
+            Text("仅文本聊天；不会调用本机工具。RSS 和主动提醒的独立总结仍使用 Pi。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        HStack {
+            Text(connection.message.isEmpty ? "留空沿用默认值；保存后下次连接生效。" : connection.message)
+                .font(.caption).foregroundColor(connection.isError ? .orange : .secondary)
+            Spacer()
+            Button("保存连接设置") { connection.save() }.disabled(!connection.canSave)
+        }
         }
     }
 }

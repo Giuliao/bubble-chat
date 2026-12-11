@@ -324,7 +324,7 @@ struct VoiceSettings: View {
                 }
                 Button("打开键盘设置（听写）") { voice.openDictationSettings() }
             }
-            Text("开启后先申请麦克风和语音识别权限，授权时不会录音。音频不保存、不上传；按 Enter 后才把最终转写发给 pi。普通键被占用时，胶囊会提示备用组合键。")
+            Text("开启后先申请麦克风和语音识别权限，授权时不会录音。音频不保存、不上传；按 Enter 后才把最终转写发给当前聊天后端。普通键被占用时，胶囊会提示备用组合键。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let problem = voice.shortcutStatus ?? voice.problem { Text(problem).foregroundStyle(.orange) }
         }.onAppear { voice.visitSettings() }

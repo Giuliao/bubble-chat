@@ -9,6 +9,9 @@ public struct Configuration: Decodable, Equatable {
     public static var defaultRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/buble-chat", isDirectory: true)
     }
+    public var codexPath: String?
+    public var codexModel: String?
+    public var codexHome: String?
     public var piPath: String?
     public var model: String?
     // nil: let pi resolve its own profile, including an inherited PI_CODING_AGENT_DIR.
@@ -28,12 +31,12 @@ public struct Configuration: Decodable, Equatable {
         catch { throw ChatFailure("无法读取 \(file.path)：\(error.localizedDescription)") }
     }
 
-    /// Update only the four app-owned connection keys. Never edit the shared pi profile.
+    /// Update only app-owned connection keys, never the shared CLI profiles.
     public func saveConnection(at root: URL) throws {
         let file = root.appendingPathComponent("app.json")
         let data = try Data(contentsOf: file)
         guard var json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw ChatFailure("app.json 不是有效的配置对象，未写入。") }
-        for (key, text) in [("piPath", piPath), ("piAgentDir", piAgentDir), ("model", model)] {
+        for (key, text) in [("piPath", piPath), ("piAgentDir", piAgentDir), ("model", model), ("codexPath", codexPath), ("codexModel", codexModel), ("codexHome", codexHome)] {
             let v = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if v.isEmpty { json.removeValue(forKey: key) } else { json[key] = v }
         }

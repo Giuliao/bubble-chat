@@ -220,6 +220,32 @@ struct IntegrationTests {
         #expect(chat.send("语音接RSS-demo"))
         try await wait("RSS 语音接话保留上下文", session: chat) { chat.phase == .ready }
         #expect(chat.lines.last?.text == "接着聊，这是 RSS 的第一条。")
+        let original = chat.lines
+        let cli = fixture.deletingLastPathComponent().appendingPathComponent("mock-codex.py")
+        let codex = temp.appendingPathComponent("mock-codex")
+        try file.copyItem(at: cli, to: codex)
+        try file.setAttributes([.posixPermissions: 0o700], ofItemAtPath: codex.path)
+        var config = try Configuration.prepare(at: root); config.codexPath = codex.path
+        try config.saveConnection(at: root)
+        #expect(chat.switchAgent("codex"))
+        try await wait("切到 Codex", session: chat) { chat.phase == .ready && chat.agentID == "codex" }
+        #expect(chat.currentSessionFile == emptyFile && chat.lines == original)
+        #expect(chat.send("Codex 留下这句"))
+        try await wait("Codex 回复", session: chat) { chat.phase == .ready }
+        #expect(chat.lines.last?.text == "Codex 回复")
+        let crossBackend = chat.lines
+        #expect(chat.switchAgent("pi"))
+        try await wait("切回 Pi", session: chat) { chat.phase == .ready && chat.agentID == "pi" }
+        #expect(chat.lines == crossBackend)
+        #expect(chat.send("验证跨后端上下文"))
+        try await wait("Pi 收到角色和顺序", session: chat) { chat.phase == .ready }
+        #expect(chat.lines.last?.text == "角色和顺序正确")
+        let beforeReopen = chat.lines
         stopped = false; chat.close { stopped = true }; try await wait("再次清理子进程") { stopped }
+        chat = ChatSession(root: root, environment: env)
+        chat.connect(); try await wait("恢复跨后端会话", session: chat) { chat.phase == .ready }
+        #expect(chat.lines == beforeReopen)
+        #expect(chat.lines.filter { $0.text == "Codex 回复" }.count == 1)
+        stopped = false; chat.close { stopped = true }; try await wait("关闭恢复会话") { stopped }
     }
 }

@@ -16,12 +16,13 @@ struct LineFramer {
     }
 }
 
-public struct ChatLine: Identifiable, Equatable {
+public struct ChatLine: Identifiable, Equatable, Codable {
     public let id: UUID
     public let role: String
     public var text: String
     public let quote: String?
     public let source: ActivityMessage.Source?
+    public var agentDisplayName: String?
     public internal(set) var unreadKey: String?
     public init(_ role: String, _ text: String, quote: String? = nil, source: ActivityMessage.Source? = nil, id: UUID = UUID()) {
         self.id = id; self.role = role; self.text = text; self.quote = quote; self.source = source
@@ -39,6 +40,11 @@ public struct ChatLine: Identifiable, Equatable {
         case "assistant":
             var line = restored("assistant", text)
             line.unreadKey = replyKey(text, timestamp: message["timestamp"] as? Double)
+            return line
+        case "custom" where message["customType"] as? String == "buble-sync-context":
+            guard let details = message["details"] as? Object,
+                  let data = try? JSONSerialization.data(withJSONObject: details),
+                  let line = try? JSONDecoder().decode(Self.self, from: data), line.text == text else { return nil }
             return line
         case "custom" where message["customType"] as? String == "buble-delivery":
             guard let details = message["details"] as? Object, let source = details["source"] as? String,

@@ -258,7 +258,7 @@ struct ChatOverlay: View {
                             ForEach(chat.lines) { line in
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack(alignment: .firstTextBaseline, spacing: 7) {
-                                        Text(line.source?.label ?? (line.role == "user" ? "你" : "PI"))
+                                        Text(line.source?.label ?? (line.role == "user" ? "你" : line.agentDisplayName ?? "PI"))
                                             .font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(line.role == "user" ? .secondary : accent)
                                         unreadLabel(for: line.unreadKey)
                                     }
@@ -297,7 +297,7 @@ struct ChatOverlay: View {
                 }.padding(.horizontal, 16).padding(.top, 4)
             }
             HStack(spacing: 10) {
-                TextField(composer.replyingTo == nil ? "给 pi 发消息…" : "接着聊…", text: $composer.text).textFieldStyle(.plain).focused($editing).onSubmit { send() }
+                TextField(composer.replyingTo == nil ? "给 \(chat.agentName) 发消息…" : "接着聊…", text: $composer.text).textFieldStyle(.plain).focused($editing).onSubmit { send() }
                 switch chat.phase {
                 case .generating, .stopping:
                     Button { chat.abort() } label: { Image(systemName: "stop.fill") }.disabled(chat.phase == .stopping).help("停止生成").accessibilityLabel("停止生成")

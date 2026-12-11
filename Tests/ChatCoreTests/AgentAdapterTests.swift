@@ -1,0 +1,138 @@
+import Foundation
+import Testing
+@testable import ChatCore
+
+@MainActor struct AgentAdapterTests {
+    private final class Fixture: ChatAdapterState, ChatContextAdapter {
+        var state: ChatAdapterState { self }
+        var imported: [ChatLine] = []
+        var aborts = 0
+        var pending: ((Result<[ChatLine], Error>) -> Void)?
+        func open(_ file: URL) { phase = .ready }
+        func reconcile(_ transcript: [ChatLine], completion: @escaping (Result<[ChatLine], Error>) -> Void) {
+            imported = transcript; pending = completion
+        }
+        func send(_ input: String, replyingTo: ActivityMessage?) -> Bool {
+            lines.append(ChatLine("user", input)); phase = .generating
+            let row = ChatLine("assistant", "模拟回复")
+            lines.append(row); liveOutput.send((row.id, row.text, false)); return true
+        }
+        func abort() { aborts += 1; phase = .ready }
+        func close(_ completion: @escaping () -> Void) { pending = nil; completion() }
+        func accept() { let callback = pending; pending = nil; callback?(.success(imported)) }
+        func reject() { let callback = pending; pending = nil; callback?(.failure(ChatFailure("无法保留完整上下文"))) }
+    }
+
+    private func wait(_ check: () -> Bool) async throws {
+        let clock = ContinuousClock(), end = clock.now + .seconds(12)
+        while !check() {
+            guard clock.now < end else { throw ChatFailure("测试等待超时") }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+    }
+    private func fixtureCLI(in root: URL) throws -> URL {
+        let original = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("scripts/mock-codex.py")
+        let copy = root.appendingPathComponent("mock-codex")
+        try FileManager.default.copyItem(at: original, to: copy)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: copy.path)
+        return copy
+    }
+    @Test func registeringThirdAdapterNeedsNoSessionSpecialCases() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        _ = try Configuration.prepare(at: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = SessionArchive(root: root)
+        let untouched = try archive.makeEmpty(), current = try archive.makeEmpty()
+        let rows = [ChatLine("user", "当前主会话"), ChatLine("assistant", "原回复")]
+        try archive.saveCanonical([ChatLine("user", "不能带过去")], for: untouched)
+        try archive.saveCanonical(rows, for: current); try archive.remember(current)
+        let first = Fixture(), second = Fixture(), failed = Fixture()
+        let registry = AgentRegistry(backends: [
+            .init(id: "original", name: "Original") { _, _ in first },
+            .init(id: "third", name: "Third CLI") { _, _ in second },
+            .init(id: "broken", name: "Broken") { _, _ in failed }
+        ], defaultID: "original")
+        let chat = ChatSession(root: root, registry: registry)
+        chat.connect(); try await wait { first.pending != nil }; first.accept()
+        #expect(chat.phase == .ready)
+        #expect(chat.switchAgent("broken")); try await wait { failed.pending != nil }; failed.reject()
+        #expect(chat.agentID == "original" && chat.phase == .ready && chat.lines == rows)
+        #expect(chat.switchAgent("third")); try await wait { second.pending != nil }
+        #expect(second.imported == rows && chat.currentSessionFile == current)
+        #expect(!chat.send("同步中不能发送")); second.accept()
+        var deltas: [String] = []
+        let observation = chat.liveOutput.sink { deltas.append($0.text) }; defer { observation.cancel() }
+        #expect(chat.phase == .ready && chat.agentID == "third")
+        #expect(chat.send("下一轮")); chat.abort()
+        #expect(second.aborts == 1 && deltas == ["模拟回复"])
+        #expect(try archive.canonicalTranscript(for: untouched).map(\.text) == ["不能带过去"])
+        #expect(ChatSession(root: root, registry: registry).agentID == "third")
+        chat.close {}
+    }
+
+    @Test func codexProtocolImportsFullContextAndRecoversWithoutBubbles() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var config = try Configuration.prepare(at: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        config.codexPath = try fixtureCLI(in: root).path; try config.saveConnection(at: root)
+        let archive = SessionArchive(root: root), file = try archive.makeEmpty()
+        let original = [ChatLine("user", "第一条旧消息"), ChatLine("assistant", "PI 历史回复")]
+        try archive.saveCanonical(original, for: file); try archive.remember(file)
+        var chat = ChatSession(root: root)
+        defer { chat.close {} }
+        #expect(chat.switchAgent("codex"))
+        try await wait { chat.phase != .connecting }
+        #expect(chat.phase == .ready, Comment(rawValue: chat.notice ?? "")); #expect(chat.lines == original)
+        var delivery: Bool?
+        let id = UUID()
+        chat.recordDelivery("RSS 测试推送", source: .rss, id: id) { delivery = $0 }
+        #expect(chat.send("语音续聊"))
+        try await wait { delivery != nil && chat.phase != .generating && !chat.managingDelivery }
+        #expect(delivery == true && chat.lines.last?.text == "上下文正确")
+        #expect(try archive.containsDelivery(id, source: .rss, named: file.lastPathComponent))
+        #expect(chat.send("cancel-demo")); try await wait { chat.lines.last?.text == "准备" }
+        chat.abort(); try await wait { chat.phase == .ready }
+        #expect(chat.notice == "已停止生成。")
+        let transcript = chat.lines
+        var closed = false; chat.close { closed = true }; try await wait { closed }
+        chat = ChatSession(root: root)
+        var replayed = false
+        let listener = chat.liveOutput.sink { _ in replayed = true }; defer { listener.cancel() }
+        chat.connect(); try await wait { chat.phase != .connecting }
+        #expect(chat.agentID == "codex" && chat.phase == .ready && chat.lines == transcript && !replayed)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BUBLE_TEST_CODEX"] != nil))
+    func realCodexAcceptsTextOnlyHandshakeAndFullImportWithoutCallingAModel() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var config = try Configuration.prepare(at: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appendingPathComponent("codex-profile")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        config.codexHome = home.path; config.codexPath = ProcessInfo.processInfo.environment["BUBLE_TEST_CODEX"]
+        try config.saveConnection(at: root)
+        let archive = SessionArchive(root: root), file = try archive.makeEmpty()
+        let original = [ChatLine("user", "fixture question"), ChatLine("assistant", "fixture answer")]
+        try archive.saveCanonical(original, for: file); try archive.remember(file)
+        let chat = ChatSession(root: root, environment: ["HOME": root.path, "PATH": "/usr/bin:/bin"])
+        defer { chat.close {} }
+        #expect(chat.switchAgent("codex"))
+        try await wait { chat.phase != .connecting }
+        #expect(chat.phase == .ready, Comment(rawValue: chat.notice ?? ""))
+        #expect(chat.agentID == "codex" && chat.lines == original)
+        var closed = false; chat.close { closed = true }; try await wait { closed }
+    }
+
+    @Test func rejectsUnsafeConfigBeforeSyncing() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var config = try Configuration.prepare(at: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        config.codexPath = try fixtureCLI(in: root).path; try config.saveConnection(at: root)
+        let chat = ChatSession(root: root, environment: ["BUBLE_FIXTURE_UNSAFE": "1"])
+        #expect(chat.switchAgent("codex"))
+        try await wait { chat.phase != .connecting }
+        #expect(chat.agentID == "pi" && chat.phase == .offline)
+        #expect(chat.notice?.contains("未发送聊天内容") == true)
+        chat.close {}
+    }
+}

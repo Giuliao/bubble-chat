@@ -29,6 +29,10 @@ class Model(BaseHTTPRequestHandler):
         elif '你为用户整理 RSS 增量' in prompt:
             body = json.dumps({'overview': 'RSS 测试概要', 'highlights': [{'article': 1, 'reason': '内容来自订阅源。' * 20}]}, ensure_ascii=False, indent=2)
             chunks = (body[:70], body[70:])
+        elif '验证跨后端上下文' in prompt:
+            rows = [m for m in request['messages'][:-1] if 'Codex 留下这句' in str(m) or 'Codex 回复' in str(m)]
+            valid = len(rows) == 2 and rows[0]['role'] == 'user' and rows[1]['role'] == 'assistant'
+            chunks = ('角色和', '顺序正确') if valid else ('角色和', '顺序不符')
         elif '语音接RSS-demo' in prompt:
             prior = str(request['messages'][:-1])
             chunks = ('接着聊，', '这是 RSS 的第一条。') if 'RSS 测试概要' in prior and '你为用户整理 RSS 增量' not in prior else ('未找到', 'RSS 上下文。')

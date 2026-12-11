@@ -139,7 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
     @objc func settings() {
         if preferencesWindow == nil {
-            let view = AllSettings(prefs: prefs, monitor: monitors, companion: companion, voice: voice, rssPage: { [rss] in AnyView(RSSSettings(rss: rss)) }, connection: ConnectionDraft(root: session.root),
+            let view = AllSettings(prefs: prefs, monitor: monitors, companion: companion, voice: voice, rssPage: { [rss] in AnyView(RSSSettings(rss: rss)) }, connection: ConnectionDraft(root: session.root), chat: session,
                                    preview: { [weak self] in self?.bubbles.preview() }, openFolder: { [weak self] in self?.openConfig() },
                                    openDiagnostics: { [weak self] in self?.openDiagnostics() })
             let host = NSHostingController(rootView: view)

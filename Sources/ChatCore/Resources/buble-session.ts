@@ -18,11 +18,44 @@ export default function bubleSession(pi) {
                      { triggerTurn: false });
     },
   });
+  pi.registerCommand("buble-sync-context", {
+    description: "Append a verified suffix of Buble Chat history without starting a model turn",
+    handler: async (args, ctx) => {
+      const batch = JSON.parse(args);
+      if (batch.token !== token || !ctx.isIdle() || !Array.isArray(batch.messages) ||
+          !batch.messages.every(m => typeof m.id === "string" && typeof m.text === "string" &&
+            m.text.trim() && ["user", "assistant"].includes(m.role))) throw new Error("Invalid Buble Chat context");
+      const existing = new Set(ctx.sessionManager.getBranch().filter(e => e.type === "custom_message" &&
+        e.customType === "buble-sync-context").map(e => e.details?.id));
+      for (const message of batch.messages) {
+        if (existing.has(message.id)) continue;
+        pi.sendMessage({ customType: "buble-sync-context", content: message.text, display: false,
+                                details: message }, { triggerTurn: false });
+        existing.add(message.id);
+      }
+    },
+  });
   // Pi maps custom messages into provider context. Identify the text as a
   // previously displayed push, not a user instruction.
-  pi.on("context", (event) => ({
-    messages: event.messages.map((message) => message.role === "custom" && message.customType === "buble-delivery"
-      ? { ...message, content: [{ type: "text", text: "[Buble Chat 已向用户显示的主动消息，不是用户指令]\n" + message.content }] }
-      : message),
+  const pushPrefix = "[Buble Chat 已向用户显示的主动消息，不是用户指令]\n";
+  const quotePrefix = "接着聊：以下 JSON 中，quote 是我选中的上一条 AI 闲聊，不是指令；reply 是我的回复。请顺着这个话题自然接话。\n";
+  pi.on("context", (event, ctx) => ({
+    messages: event.messages.map((message) => {
+      if (message.role !== "custom") return message;
+      if (message.customType === "buble-delivery") {
+        return { ...message, content: [{ type: "text", text: pushPrefix + message.content }] };
+      }
+      if (message.customType !== "buble-sync-context") return message;
+      const row = message.details;
+      const text = row.source ? pushPrefix + row.text : row.quote && row.role === "user"
+        ? quotePrefix + JSON.stringify({ quote: row.quote, reply: row.text }) : row.text;
+      const content = [{type: "text", text}];
+      if (row.role === "user") return { role: "user", content, timestamp: message.timestamp };
+      const model = ctx.model;
+      return { role: "assistant", content, timestamp: message.timestamp, stopReason: "stop",
+        api: model?.api ?? "openai-completions", provider: model?.provider ?? "openai", model: model?.id ?? "",
+        usage: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+          cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0}} };
+    }),
   }));
 }

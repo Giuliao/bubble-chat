@@ -67,6 +67,7 @@ public struct SessionArchive: Sendable {
             if FileManager.default.fileExists(atPath: candidate.path) { throw ChatFailure("无法验证会话回执。") }
             return false
         }
+        if try canonicalTranscript(for: file).contains(where: { $0.id == id && $0.source == source }) { return true }
         let data = try Data(contentsOf: file, options: .mappedIfSafe)
         let token = Data(id.uuidString.utf8)
         guard data.range(of: token) != nil else { return false }
@@ -79,7 +80,37 @@ public struct SessionArchive: Sendable {
         }
     }
 
-    public func preview(_ conversation: SavedConversation) throws -> [ChatLine] {
+    private func canonicalFile(_ file: URL) -> URL {
+        root.appendingPathComponent("transcripts").appendingPathComponent(file.lastPathComponent + ".json")
+    }
+    func canonicalTranscript(for file: URL) throws -> [ChatLine] {
+        guard let file = validFile(file) else { throw ChatFailure("会话文件不可用。") }
+        do { return try JSONDecoder().decode([ChatLine].self, from: Data(contentsOf: canonicalFile(file))) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return try nativePreview(SavedConversation(file: file, updatedAt: .distantPast))
+        }
+    }
+    func saveCanonical(_ lines: [ChatLine], for file: URL) throws {
+        guard let file = validFile(file) else { throw ChatFailure("会话文件不可用。") }
+        let destination = canonicalFile(file)
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try JSONEncoder().encode(lines).write(to: destination, options: .atomic)
+    }
+    func trashLogical(_ conversation: SavedConversation, protecting current: URL?) throws {
+        let sidecar = canonicalFile(conversation.file)
+        var trashedNative: NSURL?
+        try trash(conversation, protecting: current) { try FileManager.default.trashItem(at: $0, resultingItemURL: &trashedNative) }
+        guard FileManager.default.fileExists(atPath: sidecar.path) else { return }
+        do { try FileManager.default.trashItem(at: sidecar, resultingItemURL: nil) }
+        catch {
+            if let trashedNative { try? FileManager.default.moveItem(at: trashedNative as URL, to: conversation.file) }
+            throw error
+        }
+    }
+    public func preview(_ conversation: SavedConversation) throws -> [ChatLine] { try canonicalTranscript(for: conversation.file) }
+
+    func nativePreview(_ conversation: SavedConversation) throws -> [ChatLine] {
         guard let file = validFile(conversation.file) else { throw ChatFailure("会话文件不可用。") }
         let data = try Data(contentsOf: file, options: .mappedIfSafe)
         if data.isEmpty { return [] }
