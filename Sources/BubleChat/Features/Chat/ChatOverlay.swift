@@ -79,6 +79,41 @@ final class Composer: ObservableObject {
     }
 }
 
+private struct UnreadEndAnchor: PreferenceKey {
+    struct Target {
+        let key: String
+        let point: Anchor<CGPoint>
+    }
+    static var defaultValue: Target? { nil }
+    static func reduce(value: inout Target?, nextValue: () -> Target?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
+/// Measure only the marked row against the actual scroll viewport, not LazyVStack's preloaded rows.
+private struct UnreadBrowseCompletion: ViewModifier {
+    @ObservedObject var composer: Composer
+    @Environment(\.controlActiveState) private var activeState
+
+    func body(content: Content) -> some View {
+        content.overlayPreferenceValue(UnreadEndAnchor.self) { target in
+            GeometryReader { viewport in
+                let visibleKey = target.flatMap { marker in
+                    activeState == .key && UnreadViewport.containsEnd(viewport[marker.point].y, height: viewport.size.height)
+                        ? marker.key : nil
+                }
+                Color.clear.task(id: visibleKey) { @MainActor in
+                    guard let visibleKey else { return }
+                    do { try await Task.sleep(for: .milliseconds(1250)) }
+                    catch { return }
+                    guard !Task.isCancelled, composer.revealedKey == visibleKey else { return }
+                    composer.revealedKey = nil
+                }
+            }.allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+}
+
 struct ChatOverlay: View {
     @ObservedObject var chat: ChatSession
     @ObservedObject var activity: ActivityHistory
@@ -222,14 +257,19 @@ struct ChatOverlay: View {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             ForEach(chat.lines) { line in
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(line.source?.label ?? (line.role == "user" ? "你" : "PI"))
-                                        .font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(line.role == "user" ? .secondary : accent)
+                                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                                        Text(line.source?.label ?? (line.role == "user" ? "你" : "PI"))
+                                            .font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(line.role == "user" ? .secondary : accent)
+                                        unreadLabel(for: line.unreadKey)
+                                    }
                                     if let quote = line.quote {
                                         Label { Text(verbatim: quote).lineLimit(2) } icon: { Image(systemName: "quote.opening") }
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
-                                    unreadLabel(for: line.unreadKey)
                                     MarkdownMessage(source: line.text, streaming: chat.streamingReplyID == line.id).equatable()
+                                        .transformAnchorPreference(key: UnreadEndAnchor.self, value: .bottom) { value, point in
+                                            value = unreadEnd(for: line.unreadKey, at: point)
+                                        }
                                 }.padding(.horizontal, 12).padding(.vertical, 9)
                                 .background(Color.primary.opacity(line.role == "user" ? 0.08 : 0.04), in: RoundedRectangle(cornerRadius: 12))
                                 .frame(maxWidth: .infinity, alignment: line.role == "user" ? .trailing : .leading)
@@ -238,6 +278,7 @@ struct ChatOverlay: View {
                             Color.clear.frame(height: 1).id("bottom")
                         }.padding(12)
                     }
+                    .modifier(UnreadBrowseCompletion(composer: composer))
                     .onAppear { positionConversation(scroll) }
                     .onChange(of: composer.reveal) { if $0 != nil { positionConversation(scroll) } }
                     .onChange(of: chat.lines.last) { _ in positionConversation(scroll) }
@@ -285,6 +326,7 @@ struct ChatOverlay: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
                                     Text(message.source.label).foregroundStyle(accent)
+                                    unreadLabel(for: message.id.uuidString)
                                     if message.source == .rss {
                                         Button("RSS 历史") { composer.showingRSS = true }.buttonStyle(.plain).foregroundStyle(accent)
                                     }
@@ -300,14 +342,17 @@ struct ChatOverlay: View {
                                             .help("发送时仅引用这一句，不附带观察记录")
                                     }
                                 }.font(.caption2)
-                                unreadLabel(for: message.id.uuidString)
                                 MarkdownMessage(source: message.text).equatable()
+                                    .transformAnchorPreference(key: UnreadEndAnchor.self, value: .bottom) { value, point in
+                                        value = unreadEnd(for: message.id.uuidString, at: point)
+                                    }
                             }.frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(10).background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
                                 .id(message.id)
                         }
                     }.padding(12)
                 }.accessibilityLabel("主动消息记录")
+                    .modifier(UnreadBrowseCompletion(composer: composer))
                     .onAppear { positionActivity(scroll) }
                     .onChange(of: composer.reveal) { if $0 != nil { positionActivity(scroll) } }
                 }
@@ -319,8 +364,18 @@ struct ChatOverlay: View {
     }
     @ViewBuilder private func unreadLabel(for key: String?) -> some View {
         if let key, composer.reveal?.key == key || composer.revealedKey == key {
-            Label("未读起点", systemImage: "circle.fill").font(.caption2.weight(.semibold)).foregroundStyle(Color(nsColor: .systemRed))
+            Text("未读起点")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Color.primary.opacity(0.055), in: Capsule())
         }
+    }
+
+    private func unreadEnd(for key: String?, at point: Anchor<CGPoint>) -> UnreadEndAnchor.Target? {
+        guard let key, composer.revealedKey == key else { return nil }
+        return UnreadEndAnchor.Target(key: key, point: point)
     }
 
     private func positionConversation(_ scroll: ScrollViewProxy) {

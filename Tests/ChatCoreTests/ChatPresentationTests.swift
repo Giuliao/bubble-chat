@@ -51,6 +51,16 @@ struct ChatPresentationTests {
         #expect(restored.forDisplay(systemDark: false).textColor == original.forDisplay(systemDark: false).textColor)
     }
 
+    @Test func unreadMarkerClearsOnlyWhenTheMessageEndIsInTheViewport() {
+        // The top of a long reply is visible, but its end still needs scrolling.
+        #expect(!UnreadViewport.containsEnd(920, height: 340))
+        #expect(UnreadViewport.containsEnd(320, height: 340))
+        #expect(UnreadViewport.containsEnd(340, height: 340))
+        #expect(!UnreadViewport.containsEnd(-20, height: 340))
+        #expect(!UnreadViewport.containsEnd(10, height: 0))
+        #expect(!UnreadViewport.containsEnd(.infinity, height: 340))
+    }
+
     @MainActor @Test func unreadHandlesLocalPushesAndRepliesAcrossSessions() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
