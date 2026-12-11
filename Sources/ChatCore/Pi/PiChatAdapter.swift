@@ -1,7 +1,8 @@
 import Foundation
 import Combine
 
-final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAdapter {
+final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAdapter, AgentApprovalAdapter {
+    private let approvals = ApprovalQueue()
     var state: ChatAdapterState { self }
     private var syncReply: ((Result<[ChatLine], Error>) -> Void)?
     private var syncExpected: [ChatLine] = []
@@ -57,6 +58,7 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
     private func resetDeliveryConnection() {
         // An in-flight write may already have reached pi. Never resend it blindly.
         bridgeReady = false; streamingReplyID = nil
+        approvals.reset(); approval = nil
         let undelivered = (inFlight.map { [$0] } ?? []) + deliveries
         inFlight = nil; deliveries.removeAll(); receivedDelivery = false; managingDelivery = false
         deferredPrompt = nil
@@ -97,7 +99,37 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
         lines.append(line); phase = .generating; notice = nil
         command("prompt", fields: ["message": wire])
     }
-    public func abort() { guard phase == .generating else { return }; phase = .stopping; command("abort") }
+    public func abort() {
+        guard phase == .generating else { return }
+        phase = .stopping; approvals.reset(deny: true); approval = nil; command("abort")
+    }
+
+    func answerApproval(_ id: UUID, allow: Bool) {
+        guard phase == .generating else { return }
+        approvals.answer(id, allow: allow); approval = approvals.current
+    }
+
+    private func extensionUI(_ obj: Object) {
+        guard let id = obj["id"] as? String, let method = obj["method"] as? String else { return }
+        guard ["confirm", "select", "input", "editor"].contains(method) else { return }
+        let send: (Object) -> Void = { [weak self] fields in
+            guard let self, let child = self.child else { return }
+            var response = fields; response["type"] = "extension_ui_response"; response["id"] = id
+            do { try child.send(response) { [weak self] in self?.fail($0) } }
+            catch { self.fail(error.localizedDescription) }
+        }
+        guard phase == .generating, method == "confirm" else { send(["cancelled": true]); return }
+        let title = String((obj["title"] as? String ?? "Pi 请求确认").prefix(120))
+        approvals.enqueue(key: id, title: title, details: obj["message"] as? String ?? "") { send(["confirmed": $0]) }
+        approval = approvals.current
+        if let ms = obj["timeout"] as? Double, ms.isFinite, ms > 0 {
+            let key = generation
+            DispatchQueue.main.asyncAfter(deadline: .now() + min(ms / 1000, 86_400)) { [weak self] in
+                guard let self, self.generation == key else { return }
+                self.approvals.resolve(key: id); self.approval = self.approvals.current
+            }
+        }
+    }
 
     func reconcile(_ transcript: [ChatLine], completion: @escaping (Result<[ChatLine], Error>) -> Void) {
         guard let file = currentSessionFile else { completion(.failure(ChatFailure("Pi 未就绪。"))); return }
@@ -172,6 +204,7 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
     }
     public func close(_ completion: @escaping () -> Void) {
         guard let child else { completion(); return }
+        approvals.reset(); approval = nil
         shutdownCallback = completion; child.close()
     }
     private func render(_ text: String, final: Bool = false) {
@@ -194,7 +227,7 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
                 switch name {
                 case "record_delivery": finishDelivery(false)
                 case "sync_context": finishSync(false)
-                case "get_commands": bridgeReady = false; command("get_state")
+                case "get_commands": fail("Pi 未确认可用的会话桥接命令。")
                 case "get_messages", "get_state": fail(reason)
                 case "switch_session": notice = "未能切换会话。"; command("get_commands")
                 case "abort": notice = reason; phase = .generating
@@ -208,6 +241,7 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
                     $0["name"] as? String == "buble-record-delivery" && $0["source"] as? String == "extension"
                 }
                 syncReady = (data["commands"] as? [Object] ?? []).contains { $0["name"] as? String == "buble-sync-context" && $0["source"] as? String == "extension" }
+                guard bridgeReady, syncReady else { fail("Pi 未加载 Buble Chat 会话桥接，无法建立连接。"); return }
                 command("get_state")
             case "get_state":
                 guard let path = data["sessionFile"] as? String,
@@ -248,7 +282,9 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
             warn("\(cause) · \(count)\(when)")
         case let .retryFailed(error):
             lastIssue = lastIssue ?? Self.providerIssue(error)
+        case let .extensionUI(fields): extensionUI(fields)
         case let .settled(aborted):
+            approvals.reset(); approval = nil
             if aborted || phase == .stopping { notice = "已停止生成。" }
             else if let cause = lastIssue { warn("\(cause)。本次未完成，请稍后重试或换一个可用模型。") }
             else if !receivedText && phase == .generating { warn("本次请求已结束，但模型没有返回可显示的文字。") }

@@ -26,6 +26,21 @@ public final class ChatSession: ChatAdapterState {
     private var ending = false
     private var stored: [ChatLine] = []
     private var persistenceFailure: String?
+    @Published public private(set) var connectionNeedsReload = false
+
+    public func markConnectionChanged() { connectionNeedsReload = true }
+
+    public func reloadAgent() {
+        guard !ending, candidate == nil, persistenceFailure == nil, canChangeSession || phase == .offline else { return }
+        connectionNeedsReload = true
+        if let file = currentSessionFile { select(agentID, file: file) }
+        else { connect() }
+    }
+
+    public func answerApproval(_ id: UUID, allow: Bool) {
+        guard candidate == nil, !ending, phase == .generating else { return }
+        (active as? any AgentApprovalAdapter)?.answerApproval(id, allow: allow)
+    }
 
     public init(root: URL = Configuration.defaultRoot, environment: [String: String] = ProcessInfo.processInfo.environment,
                 registry: AgentRegistry = .standard) {
@@ -90,7 +105,7 @@ public final class ChatSession: ChatAdapterState {
                                 try JSONEncoder().encode(id).write(to: self.root.appendingPathComponent("agent-selection.json"), options: .atomic)
                             }
                             self.candidate = nil; self.links.removeAll(); self.active = adapter
-                            self.agentID = id; self.currentSessionFile = file
+                            self.agentID = id; self.currentSessionFile = file; self.connectionNeedsReload = false
                             self.stored = synchronized; adapter.state.lines = synchronized; self.lines = synchronized
                             self.attach(adapter); previous?.close { _ = previous }
                         } catch { self.reject(error.localizedDescription, previous: previous) }
@@ -124,6 +139,7 @@ public final class ChatSession: ChatAdapterState {
         state.$progress.sink { [weak self] in self?.progress = $0 }.store(in: &links)
         state.$streamingReplyID.sink { [weak self] in self?.streamingReplyID = $0 }.store(in: &links)
         state.$managingDelivery.sink { [weak self] in self?.managingDelivery = $0 }.store(in: &links)
+        state.$approval.sink { [weak self] in self?.approval = $0 }.store(in: &links)
         state.liveOutput.sink { [weak self] in self?.liveOutput.send($0) }.store(in: &links)
         state.desktopStatus.sink { [weak self] in self?.desktopStatus.send($0) }.store(in: &links)
         state.completedReply.sink { [weak self, weak state] line in
@@ -140,7 +156,7 @@ public final class ChatSession: ChatAdapterState {
     }
 
     @discardableResult public func send(_ input: String, replyingTo message: ActivityMessage? = nil) -> Bool {
-        guard phase == .ready, candidate == nil, persistenceFailure == nil else { return false }
+        guard phase == .ready, candidate == nil, persistenceFailure == nil, !connectionNeedsReload else { return false }
         return active?.send(input, replyingTo: message) ?? false
     }
     public func abort() { if candidate == nil { active?.abort() } }

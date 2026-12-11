@@ -110,7 +110,7 @@ import Testing
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["BUBLE_TEST_CODEX"] != nil))
-    func realCodexAcceptsTextOnlyHandshakeAndFullImportWithoutCallingAModel() async throws {
+    func realCodexAcceptsBothPermissionModesAndImportsWithoutCallingAModel() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         var config = try Configuration.prepare(at: root)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -126,19 +126,62 @@ import Testing
         try await wait { chat.phase != .connecting }
         #expect(chat.phase == .ready, Comment(rawValue: chat.notice ?? ""))
         #expect(chat.agentID == "codex" && chat.lines == original)
+        config = try Configuration.prepare(at: root)
+        config.codexPermission = .fullAccess; try config.saveConnection(at: root)
+        chat.markConnectionChanged()
+        #expect(!chat.send("permission mode not applied"))
+        chat.reloadAgent(); try await wait { chat.phase != .connecting }
+        #expect(chat.phase == .ready && !chat.connectionNeedsReload, Comment(rawValue: chat.notice ?? ""))
+        #expect(chat.currentSessionFile == file && chat.lines == original)
         var closed = false; chat.close { closed = true }; try await wait { closed }
     }
 
-    @Test func rejectsUnsafeConfigBeforeSyncing() async throws {
+    @Test func codexApprovalsAreOneShotAndOnlyFullAccessSkipsThem() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         var config = try Configuration.prepare(at: root)
         defer { try? FileManager.default.removeItem(at: root) }
         config.codexPath = try fixtureCLI(in: root).path; try config.saveConnection(at: root)
-        let chat = ChatSession(root: root, environment: ["BUBLE_FIXTURE_UNSAFE": "1"])
+        let chat = ChatSession(root: root)
+        defer { chat.close {} }
+        #expect(chat.switchAgent("codex"))
+        try await wait { chat.phase == .ready }
+        let file = chat.currentSessionFile
+        #expect(chat.send("approval-demo"))
+        try await wait { chat.approval != nil }
+        let first = try #require(chat.approval)
+        #expect(first.details.contains("pwd"))
+        chat.answerApproval(UUID(), allow: true)
+        #expect(chat.approval == first)
+        chat.answerApproval(first.id, allow: false)
+        try await wait { chat.phase == .ready }
+        #expect(chat.lines.last?.text == "已拒绝" && chat.approval == nil)
+        #expect(chat.send("approval-demo"))
+        try await wait { chat.approval != nil }
+        chat.answerApproval(first.id, allow: true)
+        let second = try #require(chat.approval)
+        chat.answerApproval(second.id, allow: true)
+        try await wait { chat.phase == .ready }
+        #expect(chat.lines.last?.text == "已允许" && chat.approval == nil)
+        let transcript = chat.lines
+        config.codexPermission = .fullAccess; try config.saveConnection(at: root)
+        chat.markConnectionChanged(); chat.reloadAgent()
+        try await wait { chat.phase == .ready }
+        #expect(chat.currentSessionFile == file && chat.lines == transcript)
+        #expect(chat.send("approval-demo"))
+        try await wait { chat.phase == .ready }
+        #expect(chat.lines.last?.text == "不要求审批" && chat.approval == nil)
+    }
+
+    @Test func rejectsPermissionMismatchBeforeSyncing() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var config = try Configuration.prepare(at: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        config.codexPath = try fixtureCLI(in: root).path; try config.saveConnection(at: root)
+        let chat = ChatSession(root: root, environment: ["BUBLE_FIXTURE_MISMATCH": "1"])
         #expect(chat.switchAgent("codex"))
         try await wait { chat.phase != .connecting }
         #expect(chat.agentID == "pi" && chat.phase == .offline)
-        #expect(chat.notice?.contains("未发送聊天内容") == true)
+        #expect(chat.notice?.contains("未导入聊天记录") == true)
         chat.close {}
     }
 }

@@ -17,6 +17,8 @@ public struct Configuration: Decodable, Equatable {
     // nil: let pi resolve its own profile, including an inherited PI_CODING_AGENT_DIR.
     public var piAgentDir: String?
     public var loadPiExtensions: Bool?
+    public var piPermission: AgentPermission?
+    public var codexPermission: AgentPermission?
 
     public static func prepare(at root: URL) throws -> Configuration {
         let fs = FileManager.default
@@ -36,7 +38,8 @@ public struct Configuration: Decodable, Equatable {
         let file = root.appendingPathComponent("app.json")
         let data = try Data(contentsOf: file)
         guard var json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw ChatFailure("app.json 不是有效的配置对象，未写入。") }
-        for (key, text) in [("piPath", piPath), ("piAgentDir", piAgentDir), ("model", model), ("codexPath", codexPath), ("codexModel", codexModel), ("codexHome", codexHome)] {
+        for (key, text) in [("piPath", piPath), ("piAgentDir", piAgentDir), ("model", model), ("codexPath", codexPath), ("codexModel", codexModel), ("codexHome", codexHome),
+                            ("piPermission", piPermission?.rawValue), ("codexPermission", codexPermission?.rawValue)] {
             let v = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if v.isEmpty { json.removeValue(forKey: key) } else { json[key] = v }
         }
@@ -93,14 +96,24 @@ public struct Configuration: Decodable, Equatable {
         proc.environment = env
         proc.executableURL = URL(fileURLWithPath: exe)
         proc.currentDirectoryURL = root.appendingPathComponent("workspace", isDirectory: true)
-        proc.arguments = ["--mode", "rpc", "--no-tools", "--no-skills", "--no-context-files", "--no-prompt-templates", "--no-approve"]
+        let primary = !isolatedAdvice && bridgeToken != nil
+        proc.arguments = ["--mode", "rpc"]
+        if !primary {
+            proc.arguments! += ["--no-tools", "--no-skills", "--no-context-files", "--no-prompt-templates", "--no-approve"]
+        } else if piPermission != .fullAccess {
+            env["BUBLE_PI_APPROVE_TOOLS"] = "1"
+        }
+        if !primary || piPermission == .fullAccess { env.removeValue(forKey: "BUBLE_PI_APPROVE_TOOLS") }
         if isolatedAdvice { proc.arguments! += ["--no-session"] }
         else {
             proc.arguments! += ["--session-dir", root.appendingPathComponent("sessions").path]
             if let sessionFile { proc.arguments! += ["--session", sessionFile.path] }
             else { proc.arguments!.append("--continue") }
         }
-        if isolatedAdvice || loadPiExtensions != true { proc.arguments!.append("--no-extensions") }
+        if isolatedAdvice || loadPiExtensions != true {
+            proc.arguments!.append("--no-extensions")
+            if primary { proc.arguments! += ["--extension", "builtin:mcp"] }
+        }
         if !isolatedAdvice, let bridgeToken {
             guard let bridge = Bundle.main.url(forResource: "buble-session", withExtension: "ts")
                 ?? Bundle.module.url(forResource: "buble-session", withExtension: "ts") else {

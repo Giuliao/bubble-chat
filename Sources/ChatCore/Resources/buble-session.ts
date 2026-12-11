@@ -1,7 +1,15 @@
-// Explicitly loaded only by Buble Chat's primary RPC process. No tools, I/O, or model calls.
+// Explicitly loaded only by Buble Chat's primary RPC process. No direct tool, I/O, or model calls.
 export default function bubleSession(pi) {
   const token = process.env.BUBLE_SESSION_BRIDGE_TOKEN;
   if (!token) return;
+  if (process.env.BUBLE_PI_APPROVE_TOOLS === "1") {
+    pi.on("tool_call", async (event, ctx) => {
+      const args = JSON.stringify(event.input ?? {}, null, 2);
+      if (args.length > 28_000 || !ctx.hasUI || !(await ctx.ui.confirm(`Pi 工具：${event.toolName}`, args, { signal: ctx.signal }))) {
+        return { block: true, reason: "Tool call was not approved in Buble Chat." };
+      }
+    });
+  }
   pi.registerCommand("buble-record-delivery", {
     description: "Store a delivered Buble Chat message without triggering a turn",
     handler: async (args, ctx) => {

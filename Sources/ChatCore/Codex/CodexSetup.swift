@@ -82,10 +82,8 @@ public enum CodexSetup {
         let settings = home.appendingPathComponent("config.toml")
         try rejectLink(settings)
         let attrs = try fs.attributesOfItem(atPath: settings.path)
-        guard attrs[.type] as? FileAttributeType == .typeRegular,
-              (attrs[.size] as? NSNumber)?.intValue == initialConfig.count,
-              try Data(contentsOf: settings) == initialConfig else {
-            throw ChatFailure("专用目录已有自定义配置，未覆盖。请在高级设置中使用自定义目录，或移走原设置后重试。")
+        guard attrs[.type] as? FileAttributeType == .typeRegular else {
+            throw ChatFailure("专用目录的配置必须是普通文件。")
         }
         let auth = home.appendingPathComponent("auth.json")
         try rejectLink(auth)

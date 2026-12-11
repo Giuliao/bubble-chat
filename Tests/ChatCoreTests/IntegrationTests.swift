@@ -246,6 +246,28 @@ struct IntegrationTests {
         chat.connect(); try await wait("恢复跨后端会话", session: chat) { chat.phase == .ready }
         #expect(chat.lines == beforeReopen)
         #expect(chat.lines.filter { $0.text == "Codex 回复" }.count == 1)
+        try Data("safe test fixture".utf8).write(to: root.appendingPathComponent("workspace/approval-fixture.txt"))
+        #expect(chat.send("pi-tool-approval-demo"))
+        try await wait("Pi 显示工具审批") { chat.approval != nil }
+        let request = try #require(chat.approval)
+        #expect(request.title == "Pi 工具：read" && request.details.contains("approval-fixture.txt"))
+        chat.answerApproval(request.id, allow: false)
+        try await wait("Pi 拒绝后继续") { chat.phase == .ready }
+        #expect(chat.approval == nil && chat.lines.last?.text == "Pi 未读取测试文件")
+        #expect(chat.send("pi-tool-approval-demo"))
+        try await wait("Pi 再次请求审批") { chat.approval != nil }
+        let next = try #require(chat.approval)
+        chat.answerApproval(next.id, allow: true)
+        try await wait("Pi 批准后继续") { chat.phase == .ready }
+        #expect(chat.approval == nil && chat.lines.last?.text == "Pi 已读取测试文件")
+        config.piPermission = .fullAccess; try config.saveConnection(at: root)
+        let approvedTranscript = chat.lines
+        chat.markConnectionChanged(); chat.reloadAgent()
+        try await wait("Pi 重连并应用完全访问", session: chat) { chat.phase == .ready && !chat.connectionNeedsReload }
+        #expect(chat.currentSessionFile == emptyFile && chat.lines == approvedTranscript)
+        #expect(chat.send("pi-tool-approval-demo"))
+        try await wait("Pi 完全访问跳过审批", session: chat) { chat.phase == .ready }
+        #expect(chat.approval == nil && chat.lines.last?.text == "Pi 已读取测试文件")
         stopped = false; chat.close { stopped = true }; try await wait("关闭恢复会话") { stopped }
     }
 }

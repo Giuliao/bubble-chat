@@ -32,6 +32,7 @@ public class ChatAdapterState: ObservableObject {
     @Published public var streamingReplyID: UUID?
     @Published public var progress = "等待模型"
     @Published public var managingDelivery = false
+    @Published public internal(set) var approval: AgentApproval?
     public let liveOutput = PassthroughSubject<(id: UUID, text: String, final: Bool), Never>()
     public let desktopStatus = PassthroughSubject<String, Never>()
     public let completedReply = PassthroughSubject<ChatLine, Never>()

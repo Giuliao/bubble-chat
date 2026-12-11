@@ -52,11 +52,9 @@ import Testing
         try fs.createDirectory(at: home, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let settings = home.appendingPathComponent("config.toml"), original = Data("# custom configuration\n".utf8)
         try original.write(to: settings)
-        #expect(throws: ChatFailure.self) { try CodexSetup.prepare(at: root) }
-        #expect(try Data(contentsOf: settings) == original)
-        #expect(try Configuration.prepare(at: root).codexHome == nil)
-        try fs.removeItem(at: settings)
         try CodexSetup.prepare(at: root)
+        #expect(try Data(contentsOf: settings) == original)
+        #expect(try Configuration.prepare(at: root).codexHome == home.path)
         try fs.createSymbolicLink(at: home.appendingPathComponent("auth.json"), withDestinationURL: existing.appendingPathComponent("external-auth"))
         #expect(throws: ChatFailure.self) { try CodexSetup.prepare(at: root) }
         #expect(throws: ChatFailure.self) { try CodexLoginProcess().start(.login, at: root) { _ in } }

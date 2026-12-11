@@ -4,10 +4,9 @@ import json
 import os
 import sys
 
-features = {item: False for index, item in enumerate(sys.argv) if index and sys.argv[index - 1] == '--disable'}
-settings = {'features': features, 'mcp_servers': {}, 'web_search': 'disabled', 'allow_login_shell': False, 'notify': []}
-if os.environ.get('BUBLE_FIXTURE_UNSAFE'):
-    settings['mcp_servers']['fixture'] = {'enabled': True}
+assert '--disable' not in sys.argv and not any(x.startswith('web_search=') for x in sys.argv)
+waiting = None
+full = False
 thread = 'fixture-thread'
 items = []
 sequence = 0
@@ -23,12 +22,22 @@ for line in sys.stdin:
     message = json.loads(line)
     method, ident, params = message.get('method'), message.get('id'), message.get('params', {})
     if ident is None: continue
+    if method is None and waiting is not None and ident == waiting:
+        result_text = {'accept': '已允许', 'decline': '已拒绝'}.get(message.get('result', {}).get('decision'), '无效审批')
+        waiting = None
+        event('item/completed', turnId=turn, item={'id': 'reply', 'type': 'agentMessage', 'text': result_text})
+        event('turn/completed', turn={'id': turn, 'status': 'completed', 'items': []})
+        continue
     result = {}
-    if method == 'config/read': result = {'config': settings}
-    elif method == 'thread/start':
-        assert params['ephemeral'] and params['sandbox'] == 'read-only' and params['approvalPolicy'] == 'never'
-        result = {'thread': {'id': thread, 'ephemeral': True}, 'sandbox': {'type': 'readOnly', 'networkAccess': False},
-                  'approvalPolicy': 'never', 'instructionSources': []}
+    if method == 'thread/start':
+        full = params['sandbox'] == 'danger-full-access'
+        policy = 'never' if full else 'on-request'
+        assert params['ephemeral'] and params['approvalsReviewer'] == 'user'
+        assert 'baseInstructions' not in params and params['approvalPolicy'] == policy
+        assert params['sandbox'] == ('danger-full-access' if full else 'workspace-write')
+        sandbox = 'dangerFullAccess' if full or os.environ.get('BUBLE_FIXTURE_MISMATCH') else 'workspaceWrite'
+        result = {'thread': {'id': thread, 'ephemeral': True}, 'sandbox': {'type': sandbox},
+                  'approvalPolicy': policy, 'approvalsReviewer': 'user'}
     elif method == 'thread/inject_items':
         if os.environ.get('BUBLE_FIXTURE_REJECT'):
             emit({'id': ident, 'error': {'code': -32000, 'message': 'context limit'}}); continue
@@ -41,6 +50,15 @@ for line in sys.stdin:
         event('item/agentMessage/delta', turnId='wrong-turn', itemId='stale', delta='不得展示')
         event('item/agentMessage/delta', turnId=turn, itemId='reply', delta='准备')
         if text == 'cancel-demo': continue
+        if text == 'approval-demo' and not full:
+            waiting = sequence
+            emit({'id': waiting, 'method': 'item/commandExecution/requestApproval',
+                  'params': {'threadId': thread, 'turnId': turn, 'command': 'pwd', 'cwd': '/tmp'}})
+            continue
+        if text == 'approval-demo' and full:
+            event('item/completed', turnId=turn, item={'id': 'reply', 'type': 'agentMessage', 'text': '不要求审批'})
+            event('turn/completed', turn={'id': turn, 'status': 'completed', 'items': []})
+            continue
         result_text = 'Codex 回复'
         if text == '语音续聊':
             expected = [('user', '第一条旧消息'), ('assistant', 'PI 历史回复'),

@@ -216,6 +216,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let chatHost = NSHostingView(rootView: ChatOverlay(chat: session, activity: activity, prefs: prefs, composer: composer, didReveal: { [weak self] in self?.didReveal($0) }, rssHistory: { [rss] in AnyView(RSSHistoryView(rss: rss)) }, settings: { [weak self] in self?.settings() }, close: { [weak self] in self?.panel.performClose(nil) }))
         chatHost.sizingOptions = [] // ChatPanel owns the layout minimum, not the current page.
         panel.installContent(chatHost)
+        session.$approval.compactMap { $0 }.sink { [weak self] _ in
+            guard let self, !self.quitting else { return }
+            // Voice turns can be waiting for approval with the chat window closed.
+            if !self.panel.isVisible { self.show() }
+        }.store(in: &unreadObservers)
         watchUnread()
         // Do not activate or order the chat panel on screen during launch.
         session.connect(); monitors.start(); companion.start(); voice.start(); rss.start()

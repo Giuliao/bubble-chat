@@ -144,6 +144,9 @@ struct ChatOverlay: View {
                 titleActions
             }.padding(.leading, 16).frame(height: ChatWindowSizing.titleHeight)
             Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 1)
+            if let request = chat.approval {
+                AgentApprovalCard(request: request) { allow in chat.answerApproval(request.id, allow: allow) }
+            }
             messageTabs
             if composer.showingActivity {
                 VStack(spacing: 0) {
@@ -306,6 +309,7 @@ struct ChatOverlay: View {
                 case .generating, .stopping:
                     Button { chat.abort() } label: { Image(systemName: "stop.fill") }.disabled(chat.phase == .stopping).help("停止生成").accessibilityLabel("停止生成")
                 case .offline: Button("重连") { chat.connect() }
+                case .ready where chat.connectionNeedsReload: Button("重新连接") { chat.reloadAgent() }
                 default:
                     Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }.disabled(!canSend).foregroundColor(canSend ? accent : .secondary).help("发送").accessibilityLabel("发送")
                 }
@@ -404,7 +408,7 @@ struct ChatOverlay: View {
         }
     }
 
-    private var canSend: Bool { chat.phase == .ready && !composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var canSend: Bool { chat.phase == .ready && !chat.connectionNeedsReload && !composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private func send() {
         guard canSend, chat.send(composer.text, replyingTo: composer.replyingTo) else { return }
         composer.text = ""; composer.replyingTo = nil; editing = true

@@ -88,7 +88,8 @@ func textContent(_ message: Object) -> String {
 
 enum WireEvent {
     case response(String, Bool, String?, Object), start, delta(Int, String), blockEnd(Int, String), final(String, String?, String?, Double?), settled(Bool), retry(Int?, Int?, Int?, String?), retryFailed(String?), ignored
-    case delivery(ChatLine)
+    case delivery(ChatLine), extensionUI(Object)
+
     static func decode(_ bytes: Data) throws -> Self {
         guard let obj = try JSONSerialization.jsonObject(with: bytes) as? Object, let type = obj["type"] as? String else { throw ChatFailure("无效的 pi RPC 记录。") }
         let msg = obj["message"] as? Object ?? [:]
@@ -106,6 +107,7 @@ enum WireEvent {
         case "auto_retry_start": return .retry(obj["attempt"] as? Int, obj["maxAttempts"] as? Int, obj["delayMs"] as? Int, obj["errorMessage"] as? String)
         case "auto_retry_end" where obj["success"] as? Bool == false: return .retryFailed(obj["finalError"] as? String)
         case "agent_settled": return .settled(obj["aborted"] as? Bool ?? false)
+        case "extension_ui_request": return .extensionUI(obj)
         default: return .ignored
         }
     }

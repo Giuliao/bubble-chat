@@ -169,10 +169,11 @@ import SwiftUI
             } else { failure(.permission) }
             return
         }
-        guard chat.phase == .ready else {
+        guard chat.phase == .ready, !chat.connectionNeedsReload else {
             abandon()
             if chat.phase == .offline { chat.connect() }
-            notice("pi 尚未就绪", "请稍后再按录音快捷键。", symbol: "exclamationmark.circle")
+            let hint = chat.connectionNeedsReload ? "请先在聊天窗口重新连接，再使用语音输入。" : "请稍后再按录音快捷键。"
+            notice("\(chat.agentName) 尚未就绪", hint, symbol: "exclamationmark.circle")
             return
         }
         guard turn.toggleRecording() == .start else { return }

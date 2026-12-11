@@ -2,7 +2,10 @@ import Foundation
 
 /// Uses a fresh, ephemeral thread on each connection. The canonical transcript is always
 /// the recovery source, so an uncertain import is never retried against the same thread.
-final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAdapter {
+final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAdapter, AgentApprovalAdapter {
+    private let permission: AgentPermission
+    private let approvals = ApprovalQueue()
+    private var fileChanges: [String: String] = [:]
     var state: ChatAdapterState { self }
     private let process: Process
     private let model: String?
@@ -16,13 +19,10 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
     private var deliveries: [(ChatLine, (Bool) -> Void)] = []
     private var deferred: (String, ActivityMessage?)?
 
-    private static let disabled = ["shell_tool", "unified_exec", "apps", "plugins", "hooks", "multi_agent",
-        "multi_agent_v2", "browser_use", "browser_use_external", "computer_use", "view_image", "image_generation",
-        "memories", "goals", "remote_plugin", "tool_suggest", "code_mode", "sleep_tool", "remote_control", "skill_mcp_dependency_install", "shell_snapshot"]
-
     init(root: URL, environment: [String: String]) throws {
         var config = try Configuration.prepare(at: root)
         model = config.codexModel
+        permission = config.codexPermission ?? .approval
         let managed = CodexSetup.usesManagedProfile(config.codexHome, at: root)
         if managed {
             try CodexSetup.validate(at: root)
@@ -32,9 +32,7 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
         let work = root.appendingPathComponent("codex-workspace", isDirectory: true)
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         process.currentDirectoryURL = work
-        let overrides = ["web_search=\"disabled\"", "notify=[]", "allow_login_shell=false", "project_doc_max_bytes=0",
-                         "sandbox_mode=\"read-only\"", "approval_policy=\"never\"", "include_environment_context=false"]
-        process.arguments = ["app-server", "--listen", "stdio://"] + Self.disabled.flatMap { ["--disable", $0] } + overrides.flatMap { ["-c", $0] }
+        process.arguments = ["app-server", "--listen", "stdio://"]
         if managed { CodexSetup.applyManagedLogin(to: process) }
         super.init()
     }
@@ -55,38 +53,24 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
         request("initialize", ["clientInfo": ["name": "buble_chat", "title": "Buble Chat", "version": "1"]]) { [weak self] result in
             guard let self, self.accept(result) != nil else { return }
             self.write(["method": "initialized"])
-            self.checkPolicy()
-        }
-    }
-
-    private var cwd: String { process.currentDirectoryURL!.path }
-    private func checkPolicy() {
-        request("config/read", ["cwd": cwd]) { [weak self] result in
-            guard let self, let reply = self.accept(result) else { return }
-            guard let config = reply["config"] as? Object, let features = config["features"] as? Object,
-                  Self.disabled.allSatisfy({ features[$0] as? Bool == false }),
-                  let servers = config["mcp_servers"] as? Object,
-                  servers.values.allSatisfy({ ($0 as? Object)?["enabled"] as? Bool == false }),
-                  config["web_search"] as? String == "disabled", config["allow_login_shell"] as? Bool == false,
-                  (config["notify"] as? [String])?.isEmpty == true else {
-                self.fail("无法确认 Codex 仅聊天模式。可在下方启用 Buble Chat 专用配置，或检查自定义目录的 MCP 和工具配置；未发送聊天内容。")
-                return
-            }
             self.openThread()
         }
     }
 
+    private var cwd: String { process.currentDirectoryURL!.path }
     private func openThread() {
-        var params: Object = ["cwd": cwd, "ephemeral": true, "approvalPolicy": "never", "sandbox": "read-only",
-                              "baseInstructions": "You are a text chat assistant in Buble Chat. Respond in text only; do not call tools, run commands, read files, or modify anything."]
+        let full = permission == .fullAccess
+        let policy = full ? "never" : "on-request"
+        var params: Object = ["cwd": cwd, "ephemeral": true, "approvalPolicy": policy,
+                              "approvalsReviewer": "user", "sandbox": full ? "danger-full-access" : "workspace-write"]
         if let model, !model.isEmpty { params["model"] = model }
         request("thread/start", params) { [weak self] result in
             guard let self, let reply = self.accept(result) else { return }
             guard let native = reply["thread"] as? Object, let id = native["id"] as? String, !id.isEmpty,
                   native["ephemeral"] as? Bool == true, let sandbox = reply["sandbox"] as? Object,
-                  sandbox["type"] as? String == "readOnly", sandbox["networkAccess"] as? Bool == false,
-                  reply["approvalPolicy"] as? String == "never", (reply["instructionSources"] as? [String])?.isEmpty == true else {
-                self.fail("Codex 未确认受限的临时会话，未导入聊天记录。")
+                  sandbox["type"] as? String == (full ? "dangerFullAccess" : "workspaceWrite"),
+                  reply["approvalPolicy"] as? String == policy, reply["approvalsReviewer"] as? String == "user" else {
+                self.fail("Codex 未确认所选的会话权限，未导入聊天记录。")
                 return
             }
             self.thread = id; self.phase = .ready
@@ -144,6 +128,7 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
     func abort() {
         guard phase == .generating else { return }
         stopping = true; phase = .stopping
+        approvals.reset(deny: true); approval = nil
         if turn != nil { interrupt() }
     }
     private func interrupt() {
@@ -187,7 +172,8 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
     }
     private func fail(_ reason: String) {
         guard !retiring else { return }
-        retiring = true; notice = reason; streamingReplyID = nil; phase = .offline; managingDelivery = false
+        retiring = true; approvals.reset(); approval = nil; fileChanges.removeAll()
+        notice = reason; streamingReplyID = nil; phase = .offline; managingDelivery = false
         let callbacks = Array(pending.values); pending.removeAll()
         let queued = deliveries; deliveries.removeAll(); deferred = nil
         callbacks.forEach { $0(.failure(ChatFailure(reason))) }; queued.forEach { $0.1(false) }
@@ -218,8 +204,7 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
         guard !retiring else { return }
         if let method = message["method"] as? String {
             if let id = message["id"] {
-                // Never accept approvals or run tools on the server's behalf.
-                write(["id": id, "error": ["code": -32601, "message": "Not supported in Buble Chat text mode"]])
+                serverRequest(method, id: id, params: message["params"] as? Object ?? [:])
                 return
             }
             event(method, message["params"] as? Object ?? [:]); return
@@ -230,6 +215,55 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
         } else if let reply = message["result"] as? Object { callback(.success(reply)) }
         else { callback(.failure(ChatFailure("Codex 返回了无效的响应。"))) }
     }
+    func answerApproval(_ id: UUID, allow: Bool) {
+        guard phase == .generating else { return }
+        approvals.answer(id, allow: allow); approval = approvals.current
+    }
+
+    private func requestKey(_ id: Any) -> String? {
+        if let text = id as? String { return "s:" + text }
+        if let number = id as? Int { return "n:" + String(number) }
+        return nil
+    }
+
+    private func serverRequest(_ method: String, id: Any, params: Object) {
+        guard let key = requestKey(id) else { return }
+        let title: String, details: String, deny: Object, accept: Object
+        switch method {
+        case "item/commandExecution/requestApproval":
+            title = "Codex 请求运行命令"
+            let command = params["command"] as? String
+            let host = (params["networkApprovalContext"] as? Object)?["host"] as? String
+            details = command == nil && host == nil ? "" : [command, host.map { "联网目标：\($0)" }, (params["cwd"] as? String).map { "工作目录：\($0)" }, params["reason"] as? String].compactMap { $0 }.joined(separator: "\n\n")
+            deny = ["decision": "decline"]; accept = ["decision": "accept"]
+        case "item/fileChange/requestApproval":
+            title = "Codex 请求修改文件"
+            details = (params["itemId"] as? String).flatMap { fileChanges[$0] } ?? ""
+            deny = ["decision": "decline"]; accept = ["decision": "accept"]
+        case "item/permissions/requestApproval":
+            title = "Codex 请求本轮额外权限"
+            let requested = params["permissions"] as? Object ?? [:]
+            let data = try? JSONSerialization.data(withJSONObject: requested, options: [.prettyPrinted, .sortedKeys])
+            details = requested.isEmpty ? "" : (data.map { String(decoding: $0, as: UTF8.self) } ?? "")
+            deny = ["permissions": Object(), "scope": "turn"]
+            accept = ["permissions": requested, "scope": "turn"]
+        default:
+            write(["id": id, "error": ["code": -32601, "message": "Unsupported client interaction"]]); return
+        }
+        guard permission == .approval, phase == .generating, let thread, let turn,
+              params["threadId"] as? String == thread, params["turnId"] as? String == turn else {
+            write(["id": id, "result": deny]); return
+        }
+        approvals.enqueue(key: key, title: title, details: details) { [weak self] allowed in
+            guard let self else { return }
+            // If the CLI updated the proposed patch while it was on screen, the old click does not authorize it.
+            let samePatch = method != "item/fileChange/requestApproval" ||
+                (params["itemId"] as? String).flatMap { self.fileChanges[$0] } == details
+            self.write(["id": id, "result": allowed && samePatch ? accept : deny])
+        }
+        approval = approvals.current
+    }
+
     private static func failureText(_ raw: String?) -> String {
         let text = (raw ?? "").lowercased()
         if text.contains("context") && (text.contains("limit") || text.contains("window") || text.contains("length")) {
@@ -243,12 +277,20 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
     private func event(_ method: String, _ params: Object) {
         guard let thread, params["threadId"] as? String == thread,
               phase == .generating || phase == .stopping else { return }
+        if method == "serverRequest/resolved", let id = params["requestId"], let key = requestKey(id) {
+            approvals.resolve(key: key); approval = approvals.current; return
+        }
         if method == "turn/started", turn == nil, let id = (params["turn"] as? Object)?["id"] as? String {
             turn = id; if stopping { interrupt() }; return
         }
         let nativeTurn = params["turnId"] as? String ?? (params["turn"] as? Object)?["id"] as? String
         guard let turn, nativeTurn == turn else { return }
         switch method {
+        case "item/started":
+            if let item = params["item"] as? Object, item["type"] as? String == "fileChange",
+               let id = item["id"] as? String { rememberChanges(item["changes"], for: id) }
+        case "item/fileChange/patchUpdated":
+            if let id = params["itemId"] as? String { rememberChanges(params["changes"], for: id) }
         case "item/agentMessage/delta":
             guard let id = params["itemId"] as? String, let delta = params["delta"] as? String, !completedItems.contains(id) else { return }
             update(id, (items[id] ?? "") + delta)
@@ -264,6 +306,7 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
             if let id = streamingReplyID, let line = lines.last, line.id == id {
                 liveOutput.send((id, line.text, true)); if !line.text.isEmpty { completedReply.send(line) }
             }
+            approvals.reset(); approval = nil; fileChanges.removeAll()
             streamingReplyID = nil; self.turn = nil
             if status == "interrupted" || stopping { notice = "已停止生成。" }
             else if status != "completed" { notice = Self.failureText((reply["error"] as? Object)?["message"] as? String) }
@@ -275,6 +318,19 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
         default: break
         }
     }
+    private func rememberChanges(_ raw: Any?, for id: String) {
+        guard let changes = raw as? [Object], !changes.isEmpty else { fileChanges[id] = nil; return }
+        var text = ""
+        for change in changes {
+            guard let path = change["path"] as? String, let diff = change["diff"] as? String,
+                  let kind = change["kind"] as? Object, let operation = kind["type"] as? String else { fileChanges[id] = nil; return }
+            let moved = (kind["move_path"] ?? kind["movePath"]) as? String
+            text += "\(operation): \(path)" + (moved.map { " → \($0)" } ?? "") + "\n" + diff + "\n\n"
+            if text.utf8.count > 32_768 { fileChanges[id] = nil; return }
+        }
+        fileChanges[id] = text
+    }
+
     private func update(_ item: String, _ text: String) {
         if items[item] == nil { itemOrder.append(item) }
         items[item] = text

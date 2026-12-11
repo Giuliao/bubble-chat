@@ -10,6 +10,8 @@ import ChatCore
     @Published var codexPath = ""
     @Published var codexHome = ""
     @Published var codexModel = ""
+    @Published var piPermission: AgentPermission = .approval
+    @Published var codexPermission: AgentPermission = .approval
     @Published private(set) var message = ""
     @Published private(set) var isError = false
     enum CodexLoginState: Equatable {
@@ -26,6 +28,7 @@ import ChatCore
             let c = try Configuration.prepare(at: root); saved = c
             path = c.piPath ?? ""; model = c.model ?? ""; profile = c.piAgentDir ?? ""; extensions = c.loadPiExtensions == true
             codexPath = c.codexPath ?? ""; codexHome = c.codexHome ?? ""; codexModel = c.codexModel ?? ""
+            piPermission = c.piPermission ?? .approval; codexPermission = c.codexPermission ?? .approval
         }
         catch { message = error.localizedDescription; isError = true }
     }
@@ -34,12 +37,14 @@ import ChatCore
         func optional(_ text: String) -> String? { let t = text.trimmingCharacters(in: .whitespacesAndNewlines); return t.isEmpty ? nil : t }
         c.piPath = optional(path); c.piAgentDir = optional(profile); c.model = optional(model)
         c.codexPath = optional(codexPath); c.codexHome = optional(codexHome); c.codexModel = optional(codexModel)
+        if (c.piPermission ?? .approval) != piPermission { c.piPermission = piPermission }
+        if (c.codexPermission ?? .approval) != codexPermission { c.codexPermission = codexPermission }
         if (c.loadPiExtensions == true) != extensions { c.loadPiExtensions = extensions }
         return c
     }
     var canSave: Bool { saved != nil && edited != saved }
-    func save() {
-        guard !codexLogin.busy, let c = edited else { return }
+    func save(activeAgent: String) -> Bool {
+        guard !codexLogin.busy, let c = edited, let saved else { return false }
         do {
             for (backend, path) in [("Pi", c.piPath), ("Codex", c.codexPath)] {
                 guard let p = path else { continue }
@@ -51,10 +56,17 @@ import ChatCore
                 var dir: ObjCBool = false; let s = (p as NSString).expandingTildeInPath
                 guard s.hasPrefix("/"), FileManager.default.fileExists(atPath: s, isDirectory: &dir), dir.boolValue else { throw ChatFailure("\(backend) 配置目录不存在，请检查路径。") }
             }
-            let loginChanged = saved?.codexPath != c.codexPath || saved?.codexHome != c.codexHome
-            try c.saveConnection(at: root); saved = c; isError = false; message = "连接设置已保存，下次连接生效。"
+            let loginChanged = saved.codexPath != c.codexPath || saved.codexHome != c.codexHome
+            let reconnect = activeAgent == "codex"
+                ? loginChanged || saved.codexModel != c.codexModel || saved.codexPermission != c.codexPermission
+                : activeAgent == "pi" && (saved.piPath != c.piPath || saved.piAgentDir != c.piAgentDir ||
+                                           saved.model != c.model || saved.piPermission != c.piPermission ||
+                                           saved.loadPiExtensions != c.loadPiExtensions)
+            try c.saveConnection(at: root); self.saved = c; isError = false
+            message = reconnect ? "连接设置已保存，重新连接后生效。" : "连接设置已保存。"
             if loginChanged { codexLogin = .idle; refreshCodexLogin() }
-        } catch { isError = true; message = error.localizedDescription }
+            return reconnect
+        } catch { isError = true; message = error.localizedDescription; return false }
     }
 
     var usesDedicatedCodex: Bool { CodexSetup.usesManagedProfile(saved?.codexHome, at: root) }
@@ -276,10 +288,12 @@ struct AllSettings: View {
             HStack {
                 Text("当前：\(chat.agentName) · 仅同步打开的会话").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button(selected == chat.agentID ? "重新连接" : "切换后端") { _ = chat.switchAgent(selected) }
-                    .disabled((selected == chat.agentID && chat.phase != .offline) ||
-                              !(chat.canChangeSession || chat.phase == .offline) || needsCodexLogin ||
-                              (selected == "codex" && (connection.hasUnsavedCodexHome || connection.hasUnsavedCodexPath)))
+                Button(selected == chat.agentID ? "重新连接" : "切换后端") {
+                    if selected == chat.agentID { chat.reloadAgent() }
+                    else { _ = chat.switchAgent(selected) }
+                }
+                .disabled((selected == chat.agentID && !chat.connectionNeedsReload && chat.phase != .offline) ||
+                          !(chat.canChangeSession || chat.phase == .offline) || needsCodexLogin || connection.canSave)
             }
             if needsCodexLogin && selected != chat.agentID {
                 Text("完成下方 Codex 登录后即可切换，当前会话会保留。")
@@ -294,8 +308,10 @@ struct AllSettings: View {
             Text(connection.message.isEmpty ? "留空沿用默认值；保存后下次连接生效。" : connection.message)
                 .font(.caption).foregroundColor(connection.isError ? .orange : .secondary)
             Spacer()
-            Button("保存连接设置") { connection.save() }
-                .disabled(!connection.canSave || connection.codexLogin.busy || chat.phase == .connecting)
+            Button("保存连接设置") {
+                if connection.save(activeAgent: chat.agentID) { chat.markConnectionChanged() }
+            }
+            .disabled(!connection.canSave || connection.codexLogin.busy || chat.phase == .connecting)
         }
         }
     }
@@ -307,7 +323,22 @@ struct AllSettings: View {
                 GridRow { Text("配置目录"); TextField("沿用 pi 的配置目录", text: $connection.profile).accessibilityLabel("pi 配置目录") }
                 GridRow { Text("模型"); TextField("默认模型，或 provider/model", text: $connection.model).accessibilityLabel("pi 模型") }
             }
-            Toggle("加载受信任的 pi 扩展", isOn: $connection.extensions).help("扩展可执行本机代码；默认关闭。")
+            permissions("Pi 工具权限", selection: $connection.piPermission)
+            Text("常规审批会确认每次模型工具调用，不是系统沙箱。内置 MCP 可沿用 Pi 配置。")
+                .font(.caption).foregroundStyle(.secondary)
+            Toggle("加载受信任的 Pi 扩展", isOn: $connection.extensions).help("第三方扩展可直接执行本机代码，不受逐次工具审批约束。")
+        }
+    }
+
+    private func permissions(_ label: String, selection: Binding<AgentPermission>) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Picker(label, selection: selection) {
+                ForEach(AgentPermission.allCases) { mode in Text(mode.label).tag(mode) }
+            }
+            if selection.wrappedValue == .fullAccess {
+                Label("可在当前用户权限下执行命令、访问文件和网络，不再逐次审批。仅用于主动聊天。", systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+            }
         }
     }
 
@@ -344,7 +375,8 @@ struct AllSettings: View {
                     GridRow { Text("模型"); TextField("沿用 CLI 默认模型", text: $connection.codexModel).accessibilityLabel("Codex 模型") }
                 }.padding(.top, 4).disabled(connection.codexLogin.busy)
             }
-            Text("仅文本聊天；不会调用本机工具。RSS 和主动提醒的独立总结仍使用 Pi。")
+            permissions("Codex 工具权限", selection: $connection.codexPermission)
+            Text("常规审批使用 Codex 的工作区沙箱，只在 Codex 请求时审批。搜索和 MCP 由当前 Codex 配置决定。")
                 .font(.caption).foregroundStyle(.secondary)
         }.onAppear { if connection.codexLogin == .idle { connection.refreshCodexLogin() } }
     }

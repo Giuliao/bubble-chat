@@ -16,8 +16,11 @@ class Model(BaseHTTPRequestHandler):
             data = json.dumps({'error': {'message': 'model service is unavailable (503)', 'type': 'service_unavailable'}}).encode()
             self.send_response(503); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data); return
         prompt = str(request['messages'][-1])
+        tool_demo = 'pi-tool-approval-demo' in prompt and request['messages'][-1]['role'] == 'user'
         slow = 'cancel-demo' in prompt
-        if '接着聊：以下 JSON' in prompt:
+        if request['messages'][-1]['role'] == 'tool' and request['messages'][-1].get('tool_call_id') == 'fixture_read':
+            chunks = ('Pi 已读取', '测试文件') if 'safe test fixture' in prompt else ('Pi 未读取', '测试文件')
+        elif '接着聊：以下 JSON' in prompt:
             content = request['messages'][-1]['content']
             if isinstance(content, list):
                 content = ''.join(block.get('text', '') for block in content)
@@ -53,6 +56,12 @@ class Model(BaseHTTPRequestHandler):
                          choices=[dict(index=0, delta=delta, finish_reason=finish)])
             self.wfile.write(('data: ' + json.dumps(entry) + '\n\n').encode()); self.wfile.flush()
         try:
+            if tool_demo:
+                assert any(t.get('function', {}).get('name') == 'read' for t in request.get('tools', []))
+                event({'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'fixture_read', 'type': 'function',
+                       'function': {'name': 'read', 'arguments': '{"path":"approval-fixture.txt"}'}}]})
+                event({}, 'tool_calls'); self.wfile.write(b'data: [DONE]\n\n'); self.wfile.flush()
+                return
             event({'role': 'assistant', 'content': chunks[0]})
             time.sleep(4 if slow else 0.25)
             event({'content': chunks[1]})

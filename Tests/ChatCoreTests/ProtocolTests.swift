@@ -38,6 +38,27 @@ struct ProtocolTests {
         c.piPath = "/missing/pi"; #expect(throws: (any Error).self) { try c.launch(root: root) }
         try Data("not json".utf8).write(to: root.appendingPathComponent("app.json")); #expect(throws: (any Error).self) { try Configuration.prepare(at: root) }
     }
+    @Test func foregroundPiPermissionsNeverExpandBackgroundTools() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var c = try Configuration.prepare(at: root); c.piPath = "/bin/sh"
+        let target = try SessionArchive(root: root).makeEmpty()
+        let regular = try c.launch(root: root, environment: [:], sessionFile: target, bridgeToken: "fixture")
+        #expect(regular.environment?["BUBLE_PI_APPROVE_TOOLS"] == "1")
+        #expect(regular.arguments?.contains("--no-tools") == false)
+        #expect(regular.arguments?.contains("builtin:mcp") == true)
+        c.piPermission = .fullAccess; try c.saveConnection(at: root)
+        let restored = try Configuration.prepare(at: root)
+        #expect(restored.piPermission == .fullAccess && restored.codexPermission == nil)
+        let full = try restored.launch(root: root, environment: ["BUBLE_PI_APPROVE_TOOLS": "1"], sessionFile: target, bridgeToken: "fixture")
+        #expect(full.environment?["BUBLE_PI_APPROVE_TOOLS"] == nil)
+        #expect(full.arguments?.contains("--no-tools") == false)
+        let background = try restored.launch(root: root, environment: [:], isolatedAdvice: true)
+        #expect(background.arguments?.contains("--no-tools") == true)
+        #expect(background.arguments?.contains("builtin:mcp") == false)
+        #expect(background.arguments?.contains("--no-extensions") == true)
+    }
+
     @Test func authoritativeFinalSkipsInternalBlocks() throws {
         let data = Data(#"{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"thinking","thinking":"private"},{"type":"text","text":"最终"}]}}"#.utf8)
         guard case let .final(text, reason, _, _) = try WireEvent.decode(data) else { Issue.record("missing final"); return }
