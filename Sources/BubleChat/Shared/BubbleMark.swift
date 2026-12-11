@@ -49,16 +49,4 @@ import AppKit
             arc.stroke()
         }
     }
-
-    static func dockIcon(_ icon: NSImage, unread: Bool) -> NSImage {
-        guard unread else { return icon }
-        return NSImage(size: icon.size, flipped: false) { rect in
-            icon.draw(in: rect)
-            let d = rect.width * 0.18
-            let dot = CGRect(x: rect.maxX - d - rect.width * 0.12, y: rect.maxY - d - rect.height * 0.12, width: d, height: d)
-            NSColor.white.setFill(); NSBezierPath(ovalIn: dot.insetBy(dx: -d * 0.12, dy: -d * 0.12)).fill()
-            NSColor.systemRed.setFill(); NSBezierPath(ovalIn: dot).fill()
-            return true
-        }
-    }
 }

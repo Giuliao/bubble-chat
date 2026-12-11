@@ -22,7 +22,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var unreadObservers = Set<AnyCancellable>()
     private var pendingReveal = false
     private var statusUnreadArc: BubbleMark.UnreadArc?
-    private var dockArtwork: NSImage?
     private lazy var rssIntegration = RSSIntegration(chat: session)
     private lazy var rss = RSSController(root: session.root, ports: RSSPorts(
         summarize: { [weak self] prompt in
@@ -66,10 +65,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard let self else { return }
             self.statusUnreadArc?.isHidden = !hasUnread
             self.statusItem.button?.setAccessibilityLabel(hasUnread ? "Buble Chat，有未读消息" : "Buble Chat")
-            if let icon = self.dockArtwork {
-                NSApp.applicationIconImage = BubbleMark.dockIcon(icon, unread: hasUnread)
-                NSApp.dockTile.display()
-            }
         }.store(in: &unreadObservers)
         session.completedReply.sink { [weak self] line in
             guard let self, self.panel?.isKeyWindow != true || self.composer.showingActivity || self.composer.pinsUnreadPosition else { return }
@@ -178,7 +173,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") as? String,
            let url = Bundle.main.url(forResource: name, withExtension: nil),
            let icon = NSImage(contentsOf: url), icon.isValid {
-            dockArtwork = icon
             NSApp.applicationIconImage = icon
             NSApp.dockTile.display()
             log.note("app dock_icon=applied")
