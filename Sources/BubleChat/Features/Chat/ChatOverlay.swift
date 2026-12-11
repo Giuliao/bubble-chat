@@ -10,12 +10,16 @@ private struct ChatGlass: NSViewRepresentable {
     func updateNSView(_ view: FrostedBackdrop, context: Context) {}
 }
 
-// Native window dragging, scoped to the title strip; no event monitors or global shortcuts.
-private struct DragStrip: NSViewRepresentable {
-    final class Handle: NSView { override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) } }
-    func makeNSView(context: Context) -> NSView { Handle() }
-    func updateNSView(_ view: NSView, context: Context) {}
+private enum ChatStatusIndicator {
+    static func color(for phase: ChatSession.Phase) -> Color {
+        switch phase {
+        case .ready: return Color(nsColor: .systemGreen)
+        case .offline: return Color(nsColor: .systemRed)
+        case .connecting, .generating, .stopping: return Color(nsColor: .systemOrange)
+        }
+    }
 }
+
 
 private struct ResizeArc: Shape {
     func path(in rect: CGRect) -> Path {
@@ -99,23 +103,11 @@ struct ChatOverlay: View {
             HStack(spacing: 10) {
                 Image(nsImage: BubbleMark.template).renderingMode(.template).foregroundStyle(accent).accessibilityHidden(true)
                 Text("Buble Chat").font(.system(size: 14, weight: .semibold, design: .rounded))
-                Circle().fill(chat.phase == .offline ? Color.orange : accent).frame(width: 5, height: 5)
-                Text(status).foregroundStyle(.secondary).font(.caption)
-                Spacer()
-            }.frame(maxWidth: .infinity).overlay(DragStrip()).overlay(alignment: .trailing) {
-                HStack(spacing: 14) {
-                    Button(action: settings) { Image(systemName: "gearshape") }.help("设置").accessibilityLabel("设置")
-                    Button { composer.showingSessions.toggle() } label: { Image(systemName: "clock.arrow.circlepath") }
-                        .help("会话：查看历史或开启新对话").accessibilityLabel("会话")
-                        .popover(isPresented: $composer.showingSessions, arrowEdge: .top) {
-                            ConversationHistory(chat: chat, accent: accent) {
-                                composer.showingSessions = false; composer.showingActivity = false
-                                composer.pinsUnreadPosition = false; composer.revealedKey = nil
-                            }
-                        }
-                    Button(action: close) { Image(systemName: "xmark") }.help("关闭聊天窗口 (⌘W)").accessibilityLabel("关闭聊天窗口")
-                }.buttonStyle(.plain)
-            }.padding(.horizontal, 16).frame(height: 44)
+                Circle().fill(ChatStatusIndicator.color(for: chat.phase)).frame(width: 6, height: 6).accessibilityHidden(true)
+                Text(status).foregroundStyle(.secondary).font(.caption).lineLimit(1)
+                Spacer(minLength: 8)
+                titleActions
+            }.padding(.leading, 16).frame(height: ChatWindowSizing.titleHeight)
             Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 1)
             messageTabs
             if composer.showingActivity {
@@ -157,6 +149,26 @@ struct ChatOverlay: View {
         }
         .onAppear { composer.useSession(chat.currentSessionFile) }
         .onChange(of: chat.currentSessionFile) { composer.useSession($0) }
+    }
+
+    private var titleActions: some View {
+        HStack(spacing: 4) {
+            Button(action: settings) { titleIcon("gearshape") }.help("设置").accessibilityLabel("设置")
+            Button { composer.showingSessions.toggle() } label: { titleIcon("clock.arrow.circlepath") }
+                .help("会话：查看历史或开启新对话").accessibilityLabel("会话")
+                .popover(isPresented: $composer.showingSessions, arrowEdge: .top) {
+                    ConversationHistory(chat: chat, accent: accent) {
+                        composer.showingSessions = false; composer.showingActivity = false
+                        composer.pinsUnreadPosition = false; composer.revealedKey = nil
+                    }
+                }
+            Button(action: close) { titleIcon("xmark") }.help("关闭聊天窗口 (⌘W)").accessibilityLabel("关闭聊天窗口")
+        }.buttonStyle(.plain)
+            .frame(width: ChatWindowSizing.titleActionsWidth)
+    }
+
+    private func titleIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol).frame(width: 30, height: 30).contentShape(Rectangle())
     }
 
     private var messageTabs: some View {
@@ -307,7 +319,7 @@ struct ChatOverlay: View {
     }
     @ViewBuilder private func unreadLabel(for key: String?) -> some View {
         if let key, composer.reveal?.key == key || composer.revealedKey == key {
-            Label("未读起点", systemImage: "circle.fill").font(.caption2.weight(.semibold)).foregroundStyle(accent)
+            Label("未读起点", systemImage: "circle.fill").font(.caption2.weight(.semibold)).foregroundStyle(Color(nsColor: .systemRed))
         }
     }
 

@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import Testing
 @testable import ChatCore
 import BubbleDesktop
@@ -14,6 +15,37 @@ struct WindowAndHistoryTests {
         #expect(clamped.size == minimum)
         #expect(minimum == CGSize(width: 386, height: 280))
         #expect(clamped.minX == start.minX && clamped.maxY == start.maxY)
+    }
+
+    @MainActor @Test func panelRejectsUndersizedNativeAndProgrammaticFrames() {
+        _ = NSApplication.shared
+        let minimum = ChatWindowSizing.minimum
+        let panel = ChatPanel(contentRect: CGRect(x: 150, y: 160, width: 540, height: 390))
+        panel.installContent(NSView())
+        #expect(panel.contentMinSize == minimum)
+        #expect(panel.delegate === panel)
+        let narrow = CGSize(width: 140, height: 390)
+        let short = CGSize(width: 540, height: 92)
+        #expect(panel.windowWillResize(panel, to: narrow) == CGSize(width: minimum.width, height: 390))
+        #expect(panel.windowWillResize(panel, to: short) == CGSize(width: 540, height: minimum.height))
+        panel.setFrame(CGRect(x: 150, y: 160, width: 140, height: 92), display: false)
+        #expect(panel.frame.size == minimum)
+        panel.setFrame(CGRect(x: 150, y: 160, width: 560, height: 410), display: false, animate: false)
+        #expect(panel.frame.size == CGSize(width: 560, height: 410))
+        panel.setFrame(CGRect(x: 150, y: 360, width: 160, height: 120), display: false, animate: false)
+        #expect(panel.frame.size == minimum)
+    }
+
+    @Test func dragCoversTitleAndWhitespaceButNotControlsEdgesOrBody() {
+        for size in [ChatWindowSizing.minimum, CGSize(width: 720, height: 500)] {
+            let middle = size.height - ChatWindowSizing.titleHeight / 2
+            #expect(ChatWindowSizing.canDragTitle(at: CGPoint(x: 24, y: middle), in: size))
+            #expect(ChatWindowSizing.canDragTitle(at: CGPoint(x: size.width - 121, y: middle), in: size))
+            #expect(!ChatWindowSizing.canDragTitle(at: CGPoint(x: size.width - 40, y: middle), in: size))
+            #expect(!ChatWindowSizing.canDragTitle(at: CGPoint(x: 2, y: middle), in: size))
+            #expect(!ChatWindowSizing.canDragTitle(at: CGPoint(x: 60, y: size.height - 2), in: size))
+            #expect(!ChatWindowSizing.canDragTitle(at: CGPoint(x: 60, y: size.height - 49), in: size))
+        }
     }
 
     @Test func trashMovesOnlyTheSelectedHistoryAndProtectsTheActiveReceipt() throws {

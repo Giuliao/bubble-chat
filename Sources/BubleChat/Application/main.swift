@@ -6,14 +6,6 @@ import BubbleDesktop
 import RSSFeature
 import CompanionFeature
 
-final class ChatPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-    // This borderless panel has no standard close button. Keep the window and its view for reopening.
-    override func performClose(_ sender: Any?) { orderOut(sender) }
-    override func cancelOperation(_ sender: Any?) { performClose(sender) }
-}
-
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let session = ChatSession()
@@ -223,14 +215,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let minimum = ChatWindowSizing.minimum
-        panel = ChatPanel(contentRect: NSRect(x: max(screen.minX, screen.maxX - minimum.width - 22), y: screen.minY + 22, width: minimum.width, height: minimum.height), styleMask: [.borderless, .resizable], backing: .buffered, defer: false)
-        panel.contentMinSize = minimum
+        panel = ChatPanel(contentRect: NSRect(x: max(screen.minX, screen.maxX - minimum.width - 22), y: screen.minY + 22, width: minimum.width, height: minimum.height))
         panel.isFloatingPanel = true; panel.level = .floating; panel.hidesOnDeactivate = false
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.isReleasedWhenClosed = false
         panel.title = "Buble Chat"; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let chatHost = NSHostingView(rootView: ChatOverlay(chat: session, activity: activity, prefs: prefs, composer: composer, didReveal: { [weak self] in self?.didReveal($0) }, rssHistory: { [rss] in AnyView(RSSHistoryView(rss: rss)) }, settings: { [weak self] in self?.settings() }, close: { [weak self] in self?.panel.performClose(nil) }))
-        chatHost.sizingOptions = [] // AppKit owns the resize limits, not the current SwiftUI page.
-        panel.contentView = chatHost
+        chatHost.sizingOptions = [] // ChatPanel owns the layout minimum, not the current page.
+        panel.installContent(chatHost)
         watchUnread()
         // Do not activate or order the chat panel on screen during launch.
         session.connect(); monitors.start(); companion.start(); voice.start(); rss.start()
