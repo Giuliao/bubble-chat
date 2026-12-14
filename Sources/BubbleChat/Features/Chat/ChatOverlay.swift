@@ -60,6 +60,7 @@ final class Composer: ObservableObject {
     @Published var showingRSS = false
     @Published var replyingTo: ActivityMessage?
     @Published var showingSessions = false
+    @Published var showReasoning = false
     @Published var reveal: UnreadMessage?
     @Published var revealingUnread = false
     @Published var revealedKey: String?
@@ -129,7 +130,6 @@ struct ChatOverlay: View {
     private var accent: Color { Color(nsColor: prefs.value.accent(dark: scheme == .dark).native) }
     private var panelColor: Color { scheme == .dark ? Color(white: 0.075) : Color(white: 0.99) }
     private var warning: Color { scheme == .dark ? .orange : Color(red: 0.55, green: 0.25, blue: 0.00) }
-    @FocusState private var editing: Bool
     private var status: String {
         switch chat.phase { case .offline: return "未连接"; case .connecting: return "正在连接"; case .ready: return "已就绪"; case .generating: return chat.progress; case .stopping: return "正在停止" }
     }
@@ -280,6 +280,12 @@ struct ChatOverlay: View {
                                 .frame(maxWidth: .infinity, alignment: line.role == "user" ? .trailing : .leading)
                                 .id(line.id)
                             }
+                            if !chat.turnReasoning.isEmpty || (chat.phase == .generating && chat.progress == "DeepSeek 思考中") {
+                                DisclosureGroup("DeepSeek 思考内容（本轮）", isExpanded: $composer.showReasoning) {
+                                    Text(verbatim: chat.turnReasoning.isEmpty ? "后端还没有提交可展示的思考文字。" : chat.turnReasoning)
+                                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+                                }.font(.caption).foregroundStyle(.secondary).padding(8)
+                            }
                             Color.clear.frame(height: 1).id("bottom")
                         }.padding(12)
                     }
@@ -302,9 +308,9 @@ struct ChatOverlay: View {
                 }.padding(.horizontal, 16).padding(.top, 4)
             }
             HStack(spacing: 10) {
-                TextField("消息", text: $composer.text,
-                          prompt: Text(verbatim: composer.replyingTo == nil ? chat.messagePlaceholder : "接着聊…"))
-                    .textFieldStyle(.plain).focused($editing).onSubmit { send() }
+                ComposerField(text: $composer.text,
+                              placeholder: composer.replyingTo == nil ? chat.messagePlaceholder : "接着聊…", submit: send)
+                    .frame(maxWidth: .infinity)
                 switch chat.phase {
                 case .generating, .stopping:
                     Button { chat.abort() } label: { Image(systemName: "stop.fill") }.disabled(chat.phase == .stopping).help("停止生成").accessibilityLabel("停止生成")
@@ -315,7 +321,7 @@ struct ChatOverlay: View {
                 }
             }.buttonStyle(.plain).padding(.horizontal, 12).frame(height: 42)
             .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12)).padding(10)
-            .onAppear { editing = true }
+            .onChange(of: chat.turnReasoning.isEmpty) { if $0 { composer.showReasoning = false } }
     }
 
     private var activityPage: some View {
@@ -411,6 +417,6 @@ struct ChatOverlay: View {
     private var canSend: Bool { chat.phase == .ready && !chat.connectionNeedsReload && !composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private func send() {
         guard canSend, chat.send(composer.text, replyingTo: composer.replyingTo) else { return }
-        composer.text = ""; composer.replyingTo = nil; editing = true
+        composer.text = ""; composer.replyingTo = nil
     }
 }

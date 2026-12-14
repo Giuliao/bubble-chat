@@ -60,6 +60,22 @@ export function apply(ctx, config) {
   if (config.background) ctx.tools.guard(() => 'Background requests cannot execute tools');
   const directory = config.directory;
   const mailbox = join(directory, 'request.json');
+  // Emit stage changes only: never duplicate the provider's text or stream tool inputs here.
+  if (!config.background) {
+    const stages = new WeakMap();
+    ctx.on('agent/assistant-stream', ({ agent, frame }) => {
+      const session = agent.session;
+      if (session.header.origin === 'subagent') return;
+      const chunk = frame.type === 'chunk' ? frame.chunk : null;
+      const stage = frame.type === 'start' ? 'waiting'
+        : chunk?.type === 'reasoning-delta' && chunk.text.trim() ? 'reasoning'
+        : chunk?.type === 'text-delta' && chunk.text.trim() ? 'responding' : null;
+      if (stage && stages.get(session) !== stage) {
+        stages.set(session, stage);
+        write('bubble/progress', { sessionId: session.id, stage });
+      }
+    }, { global: true });
+  }
   const phase = new Map();
   ctx.on('agent/status', ({ agent, status }) => phase.set(agent.session.id, status));
   ctx.on('session/event', (session, event) => {

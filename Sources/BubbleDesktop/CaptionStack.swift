@@ -9,12 +9,18 @@ import ChatCore
         let font, letterSpacing, lineSpacing, width: CGFloat
         let color: BubbleColor
     }
+    struct TableLayout {
+        struct Cell { let range: NSRange; let frame: CGRect }
+        let rows: [[Cell]]
+        let size: CGSize
+    }
     private struct Measurement {
         let text: String
         let content: BubbleText
         let typography: Typography
         let rendered: NSAttributedString
         let attributed: NSAttributedString
+        let table: TableLayout?
         let size: CGSize
     }
     private var cache = [BubbleFeed.Key: Measurement]()
@@ -60,6 +66,40 @@ import ChatCore
         return result
     }
 
+    static func layoutTable(_ table: BubbleText.Table, text: NSAttributedString, width: CGFloat) -> TableLayout {
+        let widths = (0..<table.columns).map { index in
+            table.rows.reduce(CGFloat(20)) { widest, row in
+                let cell = row[index]
+                let value = text.attributedSubstring(from: cell.range)
+                return max(widest, ceil(value.size().width) + 12)
+            }
+        }
+        let target = min(width, widths.reduce(0, +))
+        let base = min(44, target / CGFloat(table.columns))
+        let excess = widths.map { max(0, $0 - base) }
+        let total = excess.reduce(0, +)
+        let columns = excess.map { base + (total == 0 ? 0 : (target - base * CGFloat(table.columns)) * $0 / total) }
+        var y: CGFloat = 0
+        let rows = table.rows.map { row in
+            var x: CGFloat = 0
+            var height: CGFloat = 0
+            for (index, cell) in row.enumerated() {
+                let value = text.attributedSubstring(from: cell.range)
+                let inset = min(6, columns[index] / 5)
+                let bounds = value.boundingRect(with: CGSize(width: max(1, columns[index] - 2 * inset), height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading])
+                height = max(height, ceil(bounds.height) + 8)
+            }
+            let result = row.enumerated().map { index, cell in
+                let frame = CGRect(x: x, y: y, width: columns[index], height: height)
+                x += columns[index]
+                return TableLayout.Cell(range: cell.range, frame: frame)
+            }
+            y += height
+            return result
+        }
+        return TableLayout(rows: rows, size: CGSize(width: target, height: y))
+    }
+
     /// Returns the one window's desktop frame. Rows use top-down local coordinates.
     public func update(items: [BubbleFeed.Item], screen: CGRect, options o: BubbleOptions) -> CGRect {
         let autoWidth = min(max(380, screen.width * 0.42), 630) - 2 * dx
@@ -80,11 +120,21 @@ import ChatCore
                 }
                 // The feed reveals whole graphemes; AppKit indexes the styled string in UTF-16.
                 let attributed = rendered.attributedSubstring(from: NSRange(location: 0, length: item.text.utf16.count))
-                let natural = max(1, ceil(attributed.size().width))
-                let w = min(natural, available)
-                let measured = attributed.boundingRect(with: CGSize(width: w, height: CGFloat.greatestFiniteMagnitude), options: flags)
+                let table = item.content.table.map {
+                    if let previous, previous.content == item.content, previous.typography == typography, let layout = previous.table { return layout }
+                    return Self.layoutTable($0, text: rendered, width: available)
+                }
+                let inner: CGSize
+                if let table {
+                    let lastVisible = table.rows.last { $0.first.map { $0.range.location < attributed.length } ?? false }
+                    inner = CGSize(width: table.size.width, height: lastVisible?.first?.frame.maxY ?? 0)
+                } else {
+                    let w = min(max(1, ceil(attributed.size().width)), available)
+                    let measured = attributed.boundingRect(with: CGSize(width: w, height: .greatestFiniteMagnitude), options: flags)
+                    inner = CGSize(width: w, height: ceil(measured.height))
+                }
                 m = Measurement(text: item.text, content: item.content, typography: typography, rendered: rendered,
-                                attributed: attributed, size: CGSize(width: w + 2 * dx, height: ceil(measured.height) + 2 * dy))
+                                attributed: attributed, table: table, size: CGSize(width: inner.width + 2 * dx, height: inner.height + 2 * dy))
             }
             nextCache[item.key] = m; return m
         }
@@ -99,6 +149,36 @@ import ChatCore
         }
         fill = color(o.bezelColor); needsDisplay = true; return box
     }
+    private func draw(table: TableLayout, prefix: NSAttributedString, origin: CGPoint, in area: CGRect, context: CGContext) {
+        for (index, cells) in table.rows.enumerated() {
+            guard let first = cells.first, first.range.location < prefix.length else { break }
+            let row = CGRect(x: origin.x, y: origin.y + first.frame.minY, width: table.size.width, height: first.frame.height)
+            guard row.intersects(area) else { continue }
+            let ink = (prefix.attribute(.foregroundColor, at: first.range.location, effectiveRange: nil) as? NSColor) ?? .labelColor
+            if index == 0 { ink.withAlphaComponent(ink.alphaComponent * 0.12).setFill(); row.fill() }
+            context.setStrokeColor(ink.withAlphaComponent(ink.alphaComponent * 0.24).cgColor)
+            context.setLineWidth(1)
+            context.move(to: CGPoint(x: row.minX, y: row.maxY - 0.5))
+            context.addLine(to: CGPoint(x: row.maxX, y: row.maxY - 0.5))
+            for cell in cells.dropFirst() {
+                let x = origin.x + cell.frame.minX
+                context.move(to: CGPoint(x: x, y: row.minY))
+                context.addLine(to: CGPoint(x: x, y: row.maxY))
+            }
+            context.strokePath()
+            for cell in cells {
+                let count = min(cell.range.length, prefix.length - cell.range.location)
+                guard count > 0 else { continue }
+                let value = prefix.attributedSubstring(from: NSRange(location: cell.range.location, length: count))
+                let inset = min(6, cell.frame.width / 5)
+                let frame = cell.frame.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: inset, dy: 4)
+                context.saveGState(); context.clip(to: frame)
+                value.draw(with: frame, options: flags)
+                context.restoreGState()
+            }
+        }
+    }
+
     public override func draw(_ dirtyRect: NSRect) {
         NSColor.clear.setFill(); dirtyRect.fill(using: .copy)
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
@@ -110,8 +190,14 @@ import ChatCore
             plate.addClip(); fill.setFill(); plate.fill()
             let area = row.frame.insetBy(dx: dx, dy: dy)
             if area.width > 0 && area.height > 0 {
-                ctx.clip(to: area); let h = max(area.height, (cache[row.key]?.size.height ?? row.frame.height) - 2 * dy)
-                row.text.draw(with: CGRect(x: area.minX, y: area.maxY-h, width: area.width, height: h), options: flags)
+                ctx.clip(to: area)
+                let h = max(area.height, (cache[row.key]?.size.height ?? row.frame.height) - 2 * dy)
+                let origin = CGPoint(x: area.minX, y: area.maxY - h)
+                if let table = cache[row.key]?.table {
+                    draw(table: table, prefix: row.text, origin: origin, in: area, context: ctx)
+                } else {
+                    row.text.draw(with: CGRect(origin: origin, size: CGSize(width: area.width, height: h)), options: flags)
+                }
             }
             ctx.endTransparencyLayer()
         }

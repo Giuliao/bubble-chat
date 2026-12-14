@@ -39,6 +39,15 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             ('message_delta', {'delta': {'stop_reason': 'end_turn', 'stop_sequence': None}, 'usage': {'output_tokens': 4}}),
             ('message_stop', {})
         ]
+        if last == '新的回复请求':
+            for _, payload in events[1:4]:
+                payload['index'] = 1
+            events[1:1] = [
+                ('content_block_start', {'index': 0, 'content_block': {'type': 'thinking', 'thinking': '', 'signature': ''}}),
+                ('content_block_delta', {'index': 0, 'delta': {'type': 'thinking_delta', 'thinking': '回环推理片段，不是答案'}}),
+                ('content_block_stop', {'index': 0}),
+                ('fixture_pause', {}),
+            ]
         if approval:
             arguments = {'command': 'printf bubble-fixture', 'description': 'Print a harmless test string',
                          'sandbox_permissions': 'danger-full-access', 'justification': 'Verify the desktop approval round trip'}
@@ -50,6 +59,9 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             ]
         try:
             for event, data in events:
+                if event == 'fixture_pause':
+                    time.sleep(0.8)
+                    continue
                 self.wfile.write(('event: ' + event + '\ndata: ' + json.dumps(dict(type=event, **data)) + '\n\n').encode())
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):

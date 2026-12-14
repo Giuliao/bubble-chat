@@ -2,9 +2,38 @@ import Foundation
 import AppKit
 import Testing
 @testable import ChatCore
-import BubbleDesktop
+@testable import BubbleDesktop
 
 struct WindowAndHistoryTests {
+    @MainActor @Test func draftUpdatesKeepTheNativeSelection() {
+        final class EditingField: NSTextField {
+            let editor = NSTextView(frame: .zero)
+            override func currentEditor() -> NSText? { editor }
+        }
+        let field = EditingField(frame: .zero)
+        field.editor.string = "草稿左右"
+        field.editor.setSelectedRange(NSRange(location: 1, length: 2))
+        ComposerField.sync("草稿左右", to: field)
+        #expect(field.editor.selectedRange() == NSRange(location: 1, length: 2))
+        ComposerField.sync("另一条草稿", to: field)
+        #expect(field.editor.string == "另一条草稿")
+        #expect(field.editor.selectedRange() == NSRange(location: 1, length: 2))
+        ComposerField.sync("", to: field)
+        #expect(field.editor.string.isEmpty && field.editor.selectedRange() == NSRange(location: 0, length: 0))
+    }
+
+    @MainActor @Test func oneSelectionSpansMultipleParagraphsAndSurvivesRestyling() {
+        let view = NSTextView(frame: .zero)
+        view.isEditable = false; view.isSelectable = true
+        let source = "第一段\n第二段\n第三段"
+        let selection = NSRange(location: 1, length: 8)
+        SelectableMessageText.sync(NSAttributedString(string: source), to: view)
+        view.setSelectedRange(selection)
+        SelectableMessageText.sync(NSAttributedString(string: source, attributes: [.foregroundColor: NSColor.labelColor]), to: view)
+        #expect(view.selectedRange() == selection)
+        #expect((view.string as NSString).substring(with: view.selectedRange()) == "一段\n第二段\n第")
+    }
+
     @Test func resizeEnlargesFromTheCornerAndStopsAtOriginalMinimum() {
         let minimum = ChatWindowSizing.minimum
         let start = CGRect(x: -550, y: 83, width: 710, height: 460)

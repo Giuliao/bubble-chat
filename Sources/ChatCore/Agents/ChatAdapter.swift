@@ -31,6 +31,8 @@ public class ChatAdapterState: ObservableObject {
     @Published public var notice: String?
     @Published public var streamingReplyID: UUID?
     @Published public var progress = "等待模型"
+    /// Optional backend-provided reasoning, scoped to the current turn; never a ChatLine.
+    @Published public internal(set) var turnReasoning = ""
     @Published public var managingDelivery = false
     @Published public internal(set) var approval: AgentApproval?
     public let liveOutput = PassthroughSubject<(id: UUID, text: String, final: Bool), Never>()

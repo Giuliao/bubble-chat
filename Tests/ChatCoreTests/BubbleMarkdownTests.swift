@@ -58,13 +58,35 @@ struct BubbleMarkdownTests {
         #expect(feed.visible.map(\.text) == ["前段", "尾段"])
     }
 
-    @Test func plainMessagesKeepLiteralSyntaxAndTablesFallBackToText() {
+    @Test func plainMessagesKeepLiteralSyntax() {
         var feed = BubbleFeed(); let source = "**状态** `error`"
         feed.update(UUID(), text: source, final: true, now: 0, instant: true)
         feed.advance(now: 0, seconds: 5)
         #expect(feed.visible.first?.text == source)
-        let table = "| A | B |\n| --- | --- |\n| 1 | 2 |"
-        #expect(BubbleText.markdown(table).string == table)
+    }
+
+    @MainActor @Test func markdownTableKeepsColumnsEmptyCellsAndFitsBubbleWidth() throws {
+        let source = "| 名称 | 说明 | 状态 |\n| --- | --- | --- |\n| 👩🏽‍💻 | **这是一段应该换行的很长说明** | `OK` |\n| 乙 | | 通过 |"
+        let text = BubbleText.markdown(source)
+        let table = try #require(text.table)
+        let string = text.string as NSString
+        #expect(table.columns == 3)
+        #expect(table.rows.map { $0.map { string.substring(with: $0.range) } } == [["名称", "说明", "状态"], ["👩🏽‍💻", "这是一段应该换行的很长说明", "OK"], ["乙", "", "通过"]])
+        #expect(text.runs.contains { $0.text == "OK" && $0.style.code })
+        #expect(text.runs.contains { $0.text == "名称" && $0.style.bold })
+        let rendered = CaptionStack.render(text, fontSize: 16, textColor: .black, letterSpacing: 0, lineSpacing: 2)
+        let layout = CaptionStack.layoutTable(table, text: rendered, width: 190)
+        #expect(layout.size.width <= 190)
+        #expect(layout.rows[0].map(\.frame.minX) == layout.rows[1].map(\.frame.minX))
+        #expect(layout.rows[1][1].frame.height > layout.rows[0][1].frame.height)
+        var feed = BubbleFeed(); let id = UUID()
+        feed.update(id, text: "说明\n\n" + source, final: false, now: 0, markdown: true)
+        feed.advance(now: 0, seconds: 5, animate: false)
+        #expect(feed.visible.map(\.text) == ["说明"])
+        feed.update(id, text: "说明\n\n" + source, final: true, now: 1, markdown: true)
+        feed.advance(now: 1, seconds: 5)
+        #expect(feed.visible.last?.text == "名")
+        #expect(feed.visible.last?.content.table == table)
     }
 
     @MainActor @Test func usesNativeFontsAndNeverAddsActiveLinksOrAttachments() throws {

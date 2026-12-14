@@ -9,6 +9,7 @@ public struct ChatMarkdown {
         public let quoteDepth: Int
         public let listDepth: Int
         public let marker: String?
+        public var tableColumnCount: Int? = nil
     }
     public let blocks: [Block]
 
@@ -22,7 +23,7 @@ public struct ChatMarkdown {
             let components = run.presentationIntent?.components ?? []
             let identity = components.first?.identity
             var kind = Kind.paragraph, quoteDepth = 0, listDepth = 0, marker: String?
-            var column: Int?, row = 0, isHeader = false
+            var column: Int?, columnCount: Int?, row = 0, isHeader = false
             for (index, component) in components.enumerated() {
                 switch component.kind {
                 case let .header(level): kind = .heading(level)
@@ -37,8 +38,9 @@ public struct ChatMarkdown {
                 case let .tableCell(index): column = index
                 case let .tableRow(index): row = index
                 case .tableHeaderRow: isHeader = true
-                case .table:
+                case let .table(columns):
                     if let column { kind = .cell(table: component.identity, row: row, column: column, header: isHeader) }
+                    columnCount = columns.count
                 default: break
                 }
             }
@@ -53,7 +55,7 @@ public struct ChatMarkdown {
                 text = AttributedString("\n")
             }
             if output.isEmpty || previous != identity {
-                output.append(.init(kind: kind, text: text, quoteDepth: quoteDepth, listDepth: listDepth, marker: marker))
+                output.append(.init(kind: kind, text: text, quoteDepth: quoteDepth, listDepth: listDepth, marker: marker, tableColumnCount: columnCount))
             } else {
                 output[output.count - 1].text += text
             }

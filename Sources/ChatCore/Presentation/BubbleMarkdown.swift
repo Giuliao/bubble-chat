@@ -16,17 +16,63 @@ public struct BubbleText: Equatable {
         public let style: Style
     }
 
+    public struct Table: Equatable {
+        public struct Cell: Equatable {
+            public let range: NSRange
+        }
+        public let rows: [[Cell]]
+        public let columns: Int
+    }
+
     public let string: String
     public let runs: [Run]
+    public let table: Table?
 
     init(plain text: String) {
         string = text
-        runs = []
+        runs = []; table = nil
     }
 
-    private init(runs: [Run]) {
-        self.runs = runs
+    private init(runs: [Run], table: Table? = nil) {
+        self.runs = runs; self.table = table
         string = runs.map(\.text).joined()
+    }
+
+    private static func renderTable(_ source: String) -> Self? {
+        let blocks = ChatMarkdown(source).blocks
+        guard let first = blocks.first, case let .cell(id, _, _, _) = first.kind,
+              let count = first.tableColumnCount, count > 0,
+              blocks.allSatisfy({ if case let .cell(table, _, _, _) = $0.kind { return table == id }; return false }) else { return nil }
+        var grouped: [Int: [Int: AttributedString]] = [:]
+        for block in blocks {
+            guard case let .cell(_, row, column, header) = block.kind else { continue }
+            grouped[header ? -1 : row, default: [:]][column] = block.text
+        }
+        var runs: [Run] = [], rows: [[Table.Cell]] = [], offset = 0
+        func append(_ text: String, _ style: Style = Style()) {
+            runs.append(Run(text: text, style: style)); offset += text.utf16.count
+        }
+        for key in grouped.keys.sorted() {
+            if !rows.isEmpty { append("\n") }
+            var cells: [Table.Cell] = []
+            for column in 0..<count {
+                if column > 0 { append("\t") }
+                let start = offset
+                if let value = grouped[key]?[column] {
+                    for run in value.runs {
+                        let inline = run.inlinePresentationIntent ?? []
+                        var style = Style()
+                        style.bold = key == -1 || inline.contains(.stronglyEmphasized)
+                        style.italic = inline.contains(.emphasized); style.code = inline.contains(.code)
+                        style.strike = inline.contains(.strikethrough); style.link = run.link != nil
+                        append(String(value[run.range].characters), style)
+                    }
+                }
+                cells.append(.init(range: NSRange(location: start, length: offset - start)))
+            }
+            rows.append(cells)
+        }
+        return Self(runs: runs, table: Table(rows: rows, columns: count))
     }
 
     static func markdown(_ source: String) -> Self {
@@ -36,6 +82,9 @@ public struct BubbleText: Equatable {
             // Empty code fences have no text to reveal; unsupported HTML blocks remain literal.
             return Self(plain: source.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") ? source : "")
         }
+        if parsed.runs.contains(where: { run in
+            run.presentationIntent?.components.contains { if case .table = $0.kind { return true }; return false } == true
+        }), let table = renderTable(source) { return table }
         var out: [Run] = []
         var currentBlock: Int?
         var seenListItems = Set<Int>()

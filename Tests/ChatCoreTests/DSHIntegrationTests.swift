@@ -156,8 +156,12 @@ import Testing
         #expect(chat.lines == initial); #expect(bodies().isEmpty)
         var packets: [String] = []; let sub = chat.liveOutput.sink { if $0.final { packets.append($0.text) } }; defer { sub.cancel() }
         #expect(chat.send("新的回复请求"))
+        try await wait("DSH 在正文前报告思考", chat: chat) { chat.progress == "DeepSeek 思考中" }
+        #expect(chat.phase == .generating && chat.lines.last?.role == "user")
         try await wait("DSH 回复", chat: chat) { chat.phase == .ready && chat.lines.last?.text == "回环测试回复" }
         #expect(packets == ["回环测试回复"])
+        #expect(chat.turnReasoning == "回环推理片段，不是答案")
+        #expect(!(try archive.preview(try #require(archive.conversation(named: file.lastPathComponent)))).contains { $0.text.contains("回环推理片段") })
         let request = try #require(bodies().first)
         #expect(request["model"] as? String == DSHRuntime.defaultModel)
         #expect(request["dsh_session_log"] == nil)

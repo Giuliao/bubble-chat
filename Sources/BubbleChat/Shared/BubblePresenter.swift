@@ -111,7 +111,7 @@ final class BubblePresenter {
         wake()
     }
     func preview() {
-        let text = "# Markdown 预览\n这是 **粗体**、*斜体* 和 `行内代码`。\n\n- 列表可以逐字显示\n- 代码中的空行也会保留\n\n```swift\nlet text = \"你好，气泡！\"\n\nprint(text)\n```"
+        let text = "# Markdown 预览\n这是 **粗体**、*斜体* 和 `行内代码`。\n\n| 气泡 | 效果 |\n| --- | --- |\n| 表格 | **表头与列对齐** |\n| 单元格 | 长内容会自动换行 |\n\n```swift\nlet text = \"你好，气泡！\"\n\nprint(text)\n```"
         feed.update(UUID(), text: text, final: true, now: clock, markdown: true); wake()
     }
     private func flush() {
