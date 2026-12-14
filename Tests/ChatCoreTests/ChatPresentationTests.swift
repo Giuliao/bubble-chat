@@ -1,8 +1,40 @@
 import Foundation
+import CoreGraphics
 import Testing
 @testable import ChatCore
 
 struct ChatPresentationTests {
+    @Test func guideGroupsRepliesAndIndexesIndependentPushes() {
+        let question = ChatLine("user", "能解释一下吗？")
+        let answer = ChatLine("assistant", "第一条答复")
+        let push = ChatLine("assistant", "有新文章", source: .rss)
+        let next = ChatLine("user", "下一个问题")
+        let date = Date(timeIntervalSince1970: 123)
+        let guide = ConversationGuide(lines: [question, answer, push, next], fallbackDates: [push.id: date])
+        #expect(guide.entries.map(\.id) == [question.id, push.id, next.id])
+        #expect(guide.entries.map(\.reply) == [answer.text, push.text, nil])
+        #expect(guide.entries[1].date == date)
+        let frames = [question.id: CGRect(x: 0, y: -52, width: 200, height: 36),
+                      answer.id: CGRect(x: 0, y: -6, width: 200, height: 170),
+                      push.id: CGRect(x: 0, y: 176, width: 200, height: 42)]
+        #expect(guide.activeIndex(frames: frames, readingLine: 18, viewportHeight: 200) == 0)
+        #expect(guide.activeIndex(frames: frames, readingLine: 170, viewportHeight: 200) == 1)
+        #expect(guide.activeIndex(frames: frames, readingLine: 18, viewportHeight: 0) == nil)
+    }
+
+    @Test func guideCompressesLongChatsWithoutLosingAnyJumpTarget() {
+        let buckets = ConversationGuide.buckets(entryCount: 103, limit: 11)
+        #expect(buckets.count == 11)
+        #expect(buckets.flatMap { Array($0) } == Array(0..<103))
+        #expect(ConversationGuide.buckets(entryCount: 3, limit: 100) == [0..<1, 1..<2, 2..<3])
+        #expect(ConversationGuide.buckets(entryCount: 3, limit: 0).isEmpty)
+    }
+
+    @Test func guidePreviewUsesLocalTextAndKeepsWholeGraphemes() {
+        #expect(ConversationGuide.preview("# 说明\n\n**你好** [文字](https://example.test)", limit: 70, markdown: true) == "说明 你好 文字")
+        #expect(ConversationGuide.preview("👩🏽‍💻你好", limit: 2) == "👩🏽‍💻你…")
+        #expect(ConversationGuide.preview("  第一行\n 第二行 ", limit: 30) == "第一行 第二行")
+    }
     @Test func markdownKeepsBlockStructureAndOnlyWebLinks() throws {
         let parsed = ChatMarkdown("""
         # Title

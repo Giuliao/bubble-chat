@@ -54,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
     @discardableResult private func recordActivity(_ text: String, source: ActivityMessage.Source, at date: Date, id: UUID, sessionName: String?) -> ActivityHistory.RecordResult {
         let result = activity.record(text, source: source, at: date, id: id, sessionName: sessionName)
-        if result != .ignored, panel?.isKeyWindow != true || composer.showingRSS || (!composer.showingActivity && sessionName == nil) || composer.pinsUnreadPosition {
+        if result != .ignored, panel?.isKeyWindow != true || composer.showingRSS || (!composer.showingActivity && sessionName == nil) || composer.pinsUnreadPosition || composer.browsingFromGuide {
             unread.receiveActivity(id, sessionName: sessionName)
         }
         return result
@@ -67,12 +67,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.statusItem.button?.setAccessibilityLabel(hasUnread ? "Bubble Chat，有未读消息" : "Bubble Chat")
         }.store(in: &unreadObservers)
         session.completedReply.sink { [weak self] line in
-            guard let self, self.panel?.isKeyWindow != true || self.composer.showingActivity || self.composer.pinsUnreadPosition else { return }
+            guard let self, self.panel?.isKeyWindow != true || self.composer.showingActivity || self.composer.pinsUnreadPosition || self.composer.browsingFromGuide else { return }
             self.unread.receive(line, sessionName: self.session.currentSessionFile?.lastPathComponent)
         }.store(in: &unreadObservers)
         session.submittedPrompt.sink { [weak self] id in
             guard let self, let name = self.session.currentSessionFile?.lastPathComponent else { return }
             self.composer.pinsUnreadPosition = false; self.composer.revealedKey = nil
+            self.composer.browsingFromGuide = false; self.composer.guideHover = nil
             self.unread.replied(in: name, to: id)
         }.store(in: &unreadObservers)
         session.removedSession.sink { [weak self] in self?.unread.removedSession($0) }.store(in: &unreadObservers)
@@ -252,6 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         pendingReveal = !unread.entries.isEmpty
         composer.reveal = nil; composer.revealedKey = nil; composer.showingSessions = false
         composer.revealingUnread = pendingReveal; composer.pinsUnreadPosition = false
+        composer.browsingFromGuide = false; composer.guideHover = nil
         NSApp.activate(ignoringOtherApps: true); panel.alphaValue = 0; panel.makeKeyAndOrderFront(nil)
         locateUnread()
         NSAnimationContext.runAnimationGroup { context in context.duration = 0.15; panel.animator().alphaValue = 1 }

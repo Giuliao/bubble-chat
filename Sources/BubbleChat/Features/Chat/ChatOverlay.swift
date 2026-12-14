@@ -62,6 +62,8 @@ final class Composer: ObservableObject {
     @Published var replyingTo: ActivityMessage?
     @Published var showingSessions = false
     @Published var showReasoning = false
+    @Published var guideHover: Int?
+    var browsingFromGuide = false
     @Published var reveal: UnreadMessage?
     @Published var revealingUnread = false
     @Published var revealedKey: String?
@@ -76,6 +78,7 @@ final class Composer: ObservableObject {
             else { drafts[activeFile] = (text, replyingTo) }
         }
         activeFile = file
+        guideHover = nil; browsingFromGuide = false
         let draft = file.flatMap { drafts[$0] }
         text = draft?.text ?? ""; replyingTo = draft?.quote
     }
@@ -226,6 +229,7 @@ struct ChatOverlay: View {
         return Button {
             if composer.showingActivity != showsActivity {
                 composer.pinsUnreadPosition = false
+                composer.browsingFromGuide = false; composer.guideHover = nil
                 composer.showingActivity = showsActivity
             }
         } label: {
@@ -257,6 +261,7 @@ struct ChatOverlay: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).padding(.horizontal, 20)
             } else {
                 let activityDates = Dictionary(activity.messages.map { ($0.id, $0.date) }, uniquingKeysWith: { _, newer in newer })
+                let guide = ConversationGuide(lines: chat.lines, fallbackDates: activityDates)
                 ScrollViewReader { scroll in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
@@ -279,6 +284,7 @@ struct ChatOverlay: View {
                                 }.padding(.horizontal, 12).padding(.vertical, 9)
                                 .background(Color.primary.opacity(line.role == "user" ? 0.08 : 0.04), in: RoundedRectangle(cornerRadius: 12))
                                 .frame(maxWidth: .infinity, alignment: line.role == "user" ? .trailing : .leading)
+                                .anchorPreference(key: ConversationGuideFrames.self, value: .bounds) { [line.id: $0] }
                                 .id(line.id)
                             }
                             if !chat.turnReasoning.isEmpty || (chat.phase == .generating && chat.progress == "DeepSeek 思考中") {
@@ -289,9 +295,21 @@ struct ChatOverlay: View {
                             }
                             Color.clear.frame(height: 1).id("bottom")
                         }.padding(12)
+                            .padding(.leading, ConversationRail.gutter - 6)
                     }
                     .modifier(UnreadBrowseCompletion(composer: composer))
+                    .overlayPreferenceValue(ConversationGuideFrames.self) { frames in
+                        ConversationRail(guide: guide, frames: frames, hovered: composer.guideHover, onHover: { index, inside in
+                            if inside, composer.guideHover != index { composer.guideHover = index }
+                            if !inside, composer.guideHover == index { composer.guideHover = nil }
+                        }, jump: { id in
+                            composer.guideHover = nil
+                            composer.browsingFromGuide = true
+                            scroll.scrollTo(id, anchor: .top)
+                        })
+                    }
                     .onAppear { positionConversation(scroll) }
+                    .onDisappear { composer.guideHover = nil }
                     .onChange(of: composer.reveal) { if $0 != nil { positionConversation(scroll) } }
                     .onChange(of: chat.lines.last) { _ in positionConversation(scroll) }
                 }
@@ -408,7 +426,7 @@ struct ChatOverlay: View {
                 scroll.scrollTo(row.id, anchor: .top)
                 didReveal(item)
             }
-        } else if !composer.revealingUnread, !composer.pinsUnreadPosition {
+        } else if !composer.revealingUnread, !composer.pinsUnreadPosition, !composer.browsingFromGuide {
             scroll.scrollTo("bottom", anchor: .bottom)
         }
     }
