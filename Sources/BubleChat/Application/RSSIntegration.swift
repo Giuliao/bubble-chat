@@ -2,14 +2,14 @@ import Foundation
 import ChatCore
 import RSSFeature
 
-/// Composition adapter: translates RSS ports without exposing chat or pi to the feature.
+/// Composition adapter: translates RSS ports without exposing backend selection to the feature.
 @MainActor final class RSSIntegration {
     private let chat: ChatSession
-    private let advisor: IsolatedPiRequester
+    private let advisor: BackgroundAgent
 
     init(chat: ChatSession) {
         self.chat = chat
-        advisor = IsolatedPiRequester(root: chat.root, timeout: 40, output: .structured)
+        advisor = chat.backgroundAgent(timeout: 40, output: .structured)
     }
 
     func summarize(_ prompt: String) async throws -> String {

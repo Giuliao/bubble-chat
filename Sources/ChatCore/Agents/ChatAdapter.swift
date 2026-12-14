@@ -44,8 +44,14 @@ public struct AgentRegistration {
     public let id: String
     public let name: String
     public let make: (URL, [String: String]) throws -> any ChatAdapter
+    let makeBackground: ((URL, [String: String], URL) throws -> any BackgroundEngine)?
+    public init(id: String, name: String, make: @escaping (URL, [String: String]) throws -> any ChatAdapter,
+                background: ((URL, [String: String], URL) throws -> any BackgroundEngine)?) {
+        self.id = id; self.name = name; self.make = make; self.makeBackground = background
+    }
+    // Preserve trailing-closure registration for foreground-only adapters.
     public init(id: String, name: String, make: @escaping (URL, [String: String]) throws -> any ChatAdapter) {
-        self.id = id; self.name = name; self.make = make
+        self.init(id: id, name: name, make: make, background: nil)
     }
 }
 
@@ -57,9 +63,16 @@ public struct AgentRegistry {
         self.backends = backends; self.defaultID = defaultID
     }
     public static let standard = AgentRegistry(backends: [
-        .init(id: "pi", name: "Pi") { PiChatAdapter(root: $0, environment: $1) },
-        .init(id: "codex", name: "Codex") { try CodexChatAdapter(root: $0, environment: $1) },
-        .init(id: "dsh", name: "DeepSeek") { try DSHChatAdapter(root: $0, environment: $1) }
+        .init(id: "pi", name: "Pi", make: { PiChatAdapter(root: $0, environment: $1) }, background: { root, env, directory in
+            try FileManager.default.removeItem(at: directory)
+            return IsolatedPiRequester(root: root, environment: env, timeout: 90, output: .structured)
+        }),
+        .init(id: "codex", name: "Codex", make: { try CodexChatAdapter(root: $0, environment: $1) }, background: {
+            try BackgroundAdapterEngine(CodexChatAdapter(root: $0, environment: $1, backgroundDirectory: $2), directory: $2)
+        }),
+        .init(id: "dsh", name: "DeepSeek", make: { try DSHChatAdapter(root: $0, environment: $1) }, background: {
+            try BackgroundAdapterEngine(DSHChatAdapter(root: $0, environment: $1, backgroundDirectory: $2), directory: $2)
+        })
     ], defaultID: "pi")
 }
 

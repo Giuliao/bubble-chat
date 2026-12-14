@@ -99,6 +99,46 @@ import Testing
         #expect(chat.currentSessionFile == session)
     }
 
+    @Test func backgroundFollowsCommittedBackendAndDropsLateOutput() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var config = try Configuration.prepare(at: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        config.codexPath = try fixtureCLI(in: root).path
+        config.codexPermission = .fullAccess
+        try config.saveConnection(at: root)
+        let foreground = Fixture(), pending = BackgroundFixture()
+        let first = AgentRegistration(id: "fixture", name: "Fixture", make: { _, _ in foreground }, background: { _, _, directory in
+            try FileManager.default.removeItem(at: directory)
+            return pending
+        })
+        let codex = try #require(AgentRegistry.standard.backends.first { $0.id == "codex" })
+        let chat = ChatSession(root: root, registry: .init(backends: [first, codex], defaultID: first.id))
+        defer { chat.close {} }
+        chat.connect(); try await wait { foreground.pending != nil }; foreground.accept()
+        let advisor = chat.backgroundAgent(output: .structured)
+        defer { advisor.cancel() }
+        var received: [String?] = []
+        #expect(advisor.request(prompt: "first", notifyOnCancel: true) { received.append($0) })
+        #expect(pending.prompt == "first")
+        #expect(chat.switchAgent("codex")); try await wait { chat.agentID == "codex" && chat.phase == .ready }
+        #expect(pending.cancelled && received == [nil])
+        pending.finish?("late result")
+        #expect(received == [nil])
+        let transcript = chat.lines
+        #expect(advisor.request(prompt: "后台摘要") { received.append($0) })
+        try await wait { received.count == 2 }
+        #expect(received.last == "Codex 回复")
+        #expect(chat.lines == transcript && chat.approval == nil)
+    }
+
+    private final class BackgroundFixture: BackgroundEngine {
+        var prompt: String?, finish: ((String?) -> Void)?, cancelled = false
+        func request(prompt: String, trace: @escaping (String) -> Void, notifyOnCancel: Bool, completion: @escaping (String?) -> Void) -> Bool {
+            self.prompt = prompt; finish = completion; return true
+        }
+        func cancel() { cancelled = true }
+    }
+
     @Test func codexProtocolImportsFullContextAndRecoversWithoutBubbles() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         var config = try Configuration.prepare(at: root)

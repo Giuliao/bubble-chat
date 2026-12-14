@@ -38,7 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         },
         trace: { [log] event in log.note(event) }))
     lazy var voice = VoiceInput(chat: session, log: log, prefs: prefs)
-    lazy var monitors = MonitorCoordinator(root: session.root, log: log, show: { [weak self] in self?.deliver($0, from: .monitor, trace: $1) })
+    lazy var monitors = MonitorCoordinator(chat: session, log: log, show: { [weak self] in self?.deliver($0, from: .monitor, trace: $1) })
     lazy var companion = Companion(chat: session, log: log, show: { [weak self] in self?.deliver($0, from: .conversation, trace: $1) },
                                   preview: { [weak self] in self?.bubbles.showMonitorAlert($0, trace: $1) })
     private func deliver(_ text: String, from source: ActivityMessage.Source, trace: String) {
@@ -119,7 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         composer.reveal = nil; composer.revealingUnread = false
     }
 
-    lazy var selectionReview = SelectionReview(root: session.root)
+    lazy var selectionReview = SelectionReview(chat: session)
     private var preferencesWindow: NSWindow?
     private var settingsConnection: ConnectionDraft?
     private var diagnosticsWindow: NSWindow?
@@ -268,7 +268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func openDiagnostics() {
         if diagnosticsWindow == nil {
             let view = DiagnosticsView(log: log, testBubble: { [weak self] in self?.companion.preview() },
-                                       testPi: { [weak self] in self?.companion.testPi() })
+                                       testAgent: { [weak self] in self?.companion.testAgent() })
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
             window.styleMask = [.titled, .closable, .resizable]
             window.title = "Buble Chat 诊断日志"; window.isReleasedWhenClosed = false

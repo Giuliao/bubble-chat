@@ -250,7 +250,7 @@ import SwiftUI
         if chat.send(candidate) {
             log.note("voice draft_sent")
             notice("已发送", "回复会在桌面冒泡。", symbol: "checkmark.circle", seconds: 1.8)
-        } else { notice("未发送", "pi 当前无法接收消息，请稍后重录。", symbol: "exclamationmark.circle") }
+        } else { notice("未发送", "当前聊天后端无法接收消息，请稍后重录。", symbol: "exclamationmark.circle") }
     }
     private func failure(_ reason: VoiceRecognition.Failure) {
         log.note("voice failed reason=\(reason.rawValue)")

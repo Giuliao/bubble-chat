@@ -219,6 +219,18 @@ import Testing
         #expect(textBlocks(resumed).filter { Set(expected).contains($0) } == expected)
         #expect(textBlocks(resumed).contains("user:重启后继续"))
         #expect(textBlocks(resumed).contains { $0.contains("Current DSH file policy: danger-full-access") })
+        let advisor = chat.backgroundAgent(output: .structured)
+        defer { advisor.cancel() }
+        let previous = chat.lines
+        var backgroundReply: String?, finished = false, trace: [String] = []
+        #expect(advisor.request(prompt: "独立摘要", trace: { trace.append($0) }) { backgroundReply = $0; finished = true })
+        try await wait("DSH 后台回复：\(trace)") { finished }
+        #expect(backgroundReply == "回环测试回复", Comment(rawValue: trace.joined(separator: ",")))
+        let isolated = try #require(bodies().last)
+        #expect(isolated["model"] as? String == "deepseek-v4-pro")
+        #expect((isolated["tools"] as? [Object] ?? []).isEmpty)
+        #expect(!textBlocks(isolated).contains { $0.contains("重启后继续") })
+        #expect(chat.lines == previous)
         closed = false; chat.close { closed = true }; try await wait("退出") { closed }
     }
 }

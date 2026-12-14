@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 // Loaded only in Buble's dedicated DSH profile, alongside the original ACP server.
 // A private, one-slot mailbox keeps ACP's stdin owned by the upstream transport.
 export const name = 'buble-dsh';
-export const inject = ['sessions', 'agents', 'permissionPresets', 'credentials'];
+export const inject = ['sessions', 'agents', 'permissionPresets', 'credentials', 'tools'];
 const bytesLimit = 2_000_000;
 const deepSeekRef = 'DEEPSEEK_API_KEY';
 
@@ -57,6 +57,7 @@ function write(method, params) {
 
 export function apply(ctx, config) {
   useTerminalKey(ctx, config);
+  if (config.background) ctx.tools.guard(() => 'Background requests cannot execute tools');
   const directory = config.directory;
   const mailbox = join(directory, 'request.json');
   const phase = new Map();
@@ -92,7 +93,14 @@ export function apply(ctx, config) {
           if (request.method !== 'prepare' && request.method !== 'deliver') throw new Error('unsupported');
           const rows = request.rows;
           if (!Array.isArray(rows) || (request.method === 'deliver' && (rows.length !== 1 || rows[0]?.role !== 'assistant'))) throw new Error('invalid rows');
-          if (request.method === 'prepare' && !['workspace-write', 'danger-full-access'].includes(request.permission)) throw new Error('invalid mode');
+          if (config.background) {
+            if (request.permission !== 'read-only' || request.method !== 'prepare' || rows.length !== 0) throw new Error('invalid background request');
+            const agent = ctx.agents.list().find(agent => agent.session.id === request.session);
+            if (!agent) throw new Error('background agent unavailable');
+            agent.ctx.tools.restrict({ allow: [] });
+            if (ctx.tools.getAll(agent).length !== 0) throw new Error('tools remain visible');
+          }
+          if (request.method === 'prepare' && !(config.background ? ['read-only'] : ['workspace-write', 'danger-full-access']).includes(request.permission)) throw new Error('invalid mode');
           for (const row of rows) {
             if (!['user','assistant'].includes(row.role) || typeof row.text !== 'string' || !row.text.trim() ||
                 typeof row.id !== 'string' || !/^[\da-f-]{36}$/i.test(row.id)) throw new Error('invalid row');

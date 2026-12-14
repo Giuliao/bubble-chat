@@ -64,20 +64,20 @@ public enum DSHRuntime {
         throw ChatFailure("未找到系统已安装的 dsh。请检查终端的 dsh，或在「Agent 连接」指定其绝对路径。")
     }
 
-    static func launch(root: URL, config: Configuration, environment: [String: String], mailbox: URL) throws -> Process {
+    static func launch(root: URL, config: Configuration, environment: [String: String], mailbox: URL, background: Bool = false) throws -> Process {
         let homeDirectory = environment["HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
             ?? FileManager.default.homeDirectoryForCurrentUser
         let executable = try resolveExecutable(config.dshPath, environment: environment, homeDirectory: homeDirectory)
         guard let bridge = Bundle.main.url(forResource: "buble-dsh", withExtension: "mjs")
             ?? Bundle.module.url(forResource: "buble-dsh", withExtension: "mjs") else { throw ChatFailure("应用缺少 DSH 桥接资源。") }
         try makePrivate(home(root))
-        let cwd = root.appendingPathComponent("dsh-workspace", isDirectory: true)
+        let cwd = background ? mailbox.appendingPathComponent("workspace", isDirectory: true) : root.appendingPathComponent("dsh-workspace", isDirectory: true)
         try makePrivate(cwd)
         let hasKey = hasSavedKey(at: root)
         let customEndpoint = !hasKey && ["DEEPSEEK_BASE_URL", "DEEPSEEK_SEARCH_BASE_URL"].contains { !(environment[$0] ?? "").isEmpty }
         // Keep access to terminal credentials out of custom gateway launches.
         let credentialFile = customEndpoint ? mailbox.appendingPathComponent("ambient-credentials.json") : credentials(root)
-        var bridgeConfig: Object = ["directory": mailbox.path]
+        var bridgeConfig: Object = ["directory": mailbox.path, "background": background]
         if !hasKey && !customEndpoint {
             let terminalHome = environment["DSH_HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
                 ?? homeDirectory.appendingPathComponent(".dsh", isDirectory: true)

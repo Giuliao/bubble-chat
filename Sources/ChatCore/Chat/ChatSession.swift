@@ -17,6 +17,18 @@ public final class ChatSession: ChatAdapterState {
     @Published public private(set) var currentSessionFile: URL?
     public let removedSession = PassthroughSubject<String, Never>()
     public var archive: SessionArchive { SessionArchive(root: root) }
+    public func backgroundAgent(timeout: TimeInterval = 20, output: BackgroundAgent.Output = .shortLine) -> BackgroundAgent {
+        BackgroundAgent(chat: self, timeout: timeout, output: output) { [weak self] in
+            guard let self, let factory = self.registry.backends.first(where: { $0.id == self.agentID })?.makeBackground else {
+                throw ChatFailure("当前后端不支持独立后台任务。")
+            }
+            let directory = self.root.appendingPathComponent("background/\(UUID().uuidString)", isDirectory: true)
+            try DSHRuntime.makePrivate(directory.deletingLastPathComponent())
+            try DSHRuntime.makePrivate(directory)
+            do { return try factory(self.root, self.environment, directory) }
+            catch { try? FileManager.default.removeItem(at: directory); throw error }
+        }
+    }
     public var canChangeSession: Bool { phase == .ready && !managingDelivery }
     private var active: (any ChatAdapter)?
     private var links = Set<AnyCancellable>()

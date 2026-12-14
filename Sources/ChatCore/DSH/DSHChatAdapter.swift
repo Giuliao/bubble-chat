@@ -14,21 +14,23 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
     private var tools: [String: (String, String)] = [:]
     private var deliveries: [(ChatLine, (Bool) -> Void)] = []
     private var deferred: (String, ActivityMessage?)?
-    private var preset: String { configuration.dshPermission == .fullAccess ? "danger-full-access" : "workspace-write" }
+    private let backgroundDirectory: URL?
+    private var preset: String { backgroundDirectory != nil ? "read-only" : (configuration.dshPermission == .fullAccess ? "danger-full-access" : "workspace-write") }
     private var model: String { configuration.dshModel ?? DSHRuntime.defaultModel }
 
-    init(root: URL, environment: [String: String]) throws {
+    init(root: URL, environment: [String: String], backgroundDirectory: URL? = nil) throws {
+        self.backgroundDirectory = backgroundDirectory
         self.root = root; self.environment = environment; configuration = try Configuration.prepare(at: root)
         super.init()
     }
 
     func open(_ file: URL) throws {
         phase = .connecting
-        let dir = root.appendingPathComponent("dsh-ipc/\(UUID().uuidString)", isDirectory: true)
+        let dir = backgroundDirectory ?? root.appendingPathComponent("dsh-ipc/\(UUID().uuidString)", isDirectory: true)
         try DSHRuntime.makePrivate(dir.deletingLastPathComponent())
         try DSHRuntime.makePrivate(dir)
         do {
-            let process = try DSHRuntime.launch(root: root, config: configuration, environment: environment, mailbox: dir)
+            let process = try DSHRuntime.launch(root: root, config: configuration, environment: environment, mailbox: dir, background: backgroundDirectory != nil)
             let pipe = JSONLChild<Object>(process, label: "DSH") { data in
                 guard let value = try JSONSerialization.jsonObject(with: data) as? Object else { throw ChatFailure("DSH 输出了无效协议记录。") }
                 return value
@@ -260,7 +262,7 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
     }
     private func permission(_ id: Any, params: Object) {
         let cancel: Object = ["outcome": ["outcome": "cancelled"]]
-        guard phase == .generating, configuration.dshPermission != .fullAccess,
+        guard backgroundDirectory == nil, phase == .generating, configuration.dshPermission != .fullAccess,
               let session, params["sessionId"] as? String == session,
               let call = (params["toolCall"] as? Object)?["toolCallId"] as? String, let info = tools[call],
               let options = params["options"] as? [Object],

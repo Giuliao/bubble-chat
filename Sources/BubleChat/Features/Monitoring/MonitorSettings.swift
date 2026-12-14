@@ -38,7 +38,7 @@ struct MonitorSettings: View {
                     Text("需手动填写坐标；仅天气服务 Open-Meteo 接收坐标。\(monitor.weatherStatus)").font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            Toggle("另外请求 pi 生成建议", isOn: $monitor.options.piAdviceEnabled)
+            Toggle("另外请当前 Agent 生成建议", isOn: $monitor.options.piAdviceEnabled)
             Text(monitor.configError ?? "先显示本地提醒；只把触发数值交给模型，不发送聊天或坐标。App 退出后不监控。").font(.caption).foregroundStyle(.secondary)
         }.onAppear {
             guard !draft.initialized else { return }; draft.initialized = true

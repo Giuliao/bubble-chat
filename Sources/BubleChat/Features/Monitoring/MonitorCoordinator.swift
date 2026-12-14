@@ -8,7 +8,7 @@ import ChatCore
     @Published private(set) var cpuStatus = "未启用"
     @Published private(set) var weatherStatus = "未启用"
     @Published private(set) var configError: String?
-    private let file: URL, advisor: IsolatedPiRequester, show: (String, String) -> Void
+    private let file: URL, advisor: BackgroundAgent, show: (String, String) -> Void
     private let log: DiagnosticLog
     private var cpuState: String?
     private var cpuTimer: Timer?, weatherTask: Task<Void, Never>?, notifications = Set<AnyCancellable>()
@@ -16,8 +16,8 @@ import ChatCore
     private var lastCPU: (CPUReading, TimeInterval)?, cpu = CPURule(), weather = WeatherRule()
     private var active = false
     private var suspended = false
-    init(root: URL, log: DiagnosticLog, show: @escaping (String, String) -> Void) {
-        file = root.appendingPathComponent("monitors.json"); advisor = IsolatedPiRequester(root: root); self.show = show; self.log = log
+    init(chat: ChatSession, log: DiagnosticLog, show: @escaping (String, String) -> Void) {
+        file = chat.root.appendingPathComponent("monitors.json"); advisor = chat.backgroundAgent(); self.show = show; self.log = log
         options = (try? JSONDecoder().decode(MonitorOptions.self, from: Data(contentsOf: file))) ?? MonitorOptions()
         let center = NSWorkspace.shared.notificationCenter
         center.publisher(for: NSWorkspace.willSleepNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
@@ -49,15 +49,15 @@ import ChatCore
         let id = UUID().uuidString
         let kind: String
         switch alert { case .cpu: kind = "cpu"; case .weather: kind = "weather" }
-        log.note("monitor kind=\(kind) id=\(id) threshold_triggered pi_advice=\(options.piAdviceEnabled)")
+        log.note("monitor kind=\(kind) id=\(id) threshold_triggered agent_advice=\(options.piAdviceEnabled)")
         show(alert.title + " " + alert.localAdvice, id)
         guard options.piAdviceEnabled else { return }
         let adviceID = UUID().uuidString
-        log.note("monitor id=\(id) advice_id=\(adviceID) requesting_pi")
+        log.note("monitor id=\(id) advice_id=\(adviceID) requesting_agent")
         advisor.request(prompt: alert.prompt, trace: { [log] status in
-            log.note("pi source=monitor id=\(adviceID) \(status)")
+            log.note("agent source=monitor id=\(adviceID) \(status)")
         }) { [weak self] text in
-            if let text { self?.show("Pi 建议：" + text, adviceID) }
+            if let text { self?.show("Agent 建议：" + text, adviceID) }
         }
     }
     private func startCPU() {

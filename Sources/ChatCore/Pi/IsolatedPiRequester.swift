@@ -1,7 +1,7 @@
 import Foundation
 
 /// Main-queue owned. Each alert has a separate, ephemeral RPC process; no tool or extension execution.
-public final class IsolatedPiRequester {
+public final class IsolatedPiRequester: BackgroundEngine {
     public enum Output { case shortLine, structured }
     private let root: URL, environment: [String: String], timeout: TimeInterval
     private let output: Output

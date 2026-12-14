@@ -10,7 +10,7 @@ struct RSSSettings: View {
         VStack(alignment: .leading, spacing: 12) {
             SettingsCard("RSS 订阅", symbol: "dot.radiowaves.left.and.right") {
                 Toggle("检查订阅并主动推送摘要", isOn: Binding(get: { rss.options.enabled }, set: rss.setEnabled))
-                Text("约每 30 分钟检查，自动摘要最多每小时一次。首次检查只预览，不推送旧文章。新增条目的标题和部分正文会交给配置的 pi 模型总结。")
+                Text("约每 30 分钟检查，自动摘要最多每小时一次。首次检查只预览，不推送旧文章。新增条目的标题和部分正文会交给当前聊天后端总结。")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     TextField("RSS 或 Atom 地址", text: $editor.address).onSubmit(add)

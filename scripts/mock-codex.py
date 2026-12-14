@@ -4,7 +4,11 @@ import json
 import os
 import sys
 
-assert '--disable' not in sys.argv and not any(x.startswith('web_search=') for x in sys.argv)
+background = '--strict-config' in sys.argv
+if background:
+    assert 'features.shell_tool=false' in sys.argv and 'web_search="disabled"' in sys.argv
+else:
+    assert '--disable' not in sys.argv and not any(x.startswith('web_search=') for x in sys.argv)
 waiting = None
 full = False
 thread = 'fixture-thread'
@@ -29,14 +33,21 @@ for line in sys.stdin:
         event('turn/completed', turn={'id': turn, 'status': 'completed', 'items': []})
         continue
     result = {}
-    if method == 'thread/start':
+    if method == 'config/read' and background:
+        result = {'config': {'mcp_servers': {'fixture.dot': {'enabled': True}}}}
+    elif method == 'thread/start':
         full = params['sandbox'] == 'danger-full-access'
-        policy = 'never' if full else 'on-request'
+        policy = 'never' if full or background else 'on-request'
         assert params['ephemeral'] and params['approvalsReviewer'] == 'user'
-        assert 'baseInstructions' not in params and params['approvalPolicy'] == policy
-        assert params['sandbox'] == ('danger-full-access' if full else 'workspace-write')
-        sandbox = 'dangerFullAccess' if full or os.environ.get('BUBLE_FIXTURE_MISMATCH') else 'workspaceWrite'
-        result = {'thread': {'id': thread, 'ephemeral': True}, 'sandbox': {'type': sandbox},
+        assert params['approvalPolicy'] == policy
+        if background:
+            assert params['sandbox'] == 'read-only' and 'baseInstructions' in params
+            assert params['config']['mcp_servers'] == {'fixture.dot': {'enabled': False}}
+            sandbox = 'readOnly'
+        else:
+            assert 'baseInstructions' not in params and params['sandbox'] == ('danger-full-access' if full else 'workspace-write')
+            sandbox = 'dangerFullAccess' if full or os.environ.get('BUBLE_FIXTURE_MISMATCH') else 'workspaceWrite'
+        result = {'thread': {'id': thread, 'ephemeral': True}, 'sandbox': {'type': sandbox, 'networkAccess': False},
                   'approvalPolicy': policy, 'approvalsReviewer': 'user'}
     elif method == 'thread/inject_items':
         if os.environ.get('BUBLE_FIXTURE_REJECT'):

@@ -20,13 +20,13 @@ import ChatCore
         }
     }
     @Published private(set) var problem: String?
-    private let file: URL, advisor: IsolatedPiRequester, chat: ChatSession, show: (String, String) -> Void, showPreview: (String, String) -> Void
+    private let file: URL, advisor: BackgroundAgent, chat: ChatSession, show: (String, String) -> Void, showPreview: (String, String) -> Void
     private let log: DiagnosticLog
     private let habitsFile: URL
     private var activity = CompanionActivity(), habits = CompanionHabits()
     private var habitsLoaded = false, habitsDirty = false, habitsWrite: DispatchWorkItem?
     private var contextRevision = UUID()
-    private lazy var diagnosticAdvisor = IsolatedPiRequester(root: chat.root)
+    private lazy var diagnosticAdvisor = chat.backgroundAgent()
     private let workspace = NSWorkspace.shared
     private var attempt: String?
     private var listeners = Set<AnyCancellable>(), pending: Task<Void, Never>?
@@ -45,7 +45,7 @@ import ChatCore
         self.chat = chat; self.log = log; self.show = show; self.showPreview = preview
         file = chat.root.appendingPathComponent("companion.json")
         habitsFile = chat.root.appendingPathComponent("companion-habits.json")
-        advisor = IsolatedPiRequester(root: chat.root)
+        advisor = chat.backgroundAgent()
         options = ((try? JSONDecoder().decode(CompanionOptions.self, from: Data(contentsOf: file))) ?? CompanionOptions()).normalized
     }
     func start() {
@@ -58,10 +58,10 @@ import ChatCore
         flushHabits(); diagnosticAdvisor.cancel()
     }
     private func logOptions() {
-        log.note("companion settings enabled=\(options.enabled) pi=\(options.usePi) probability_percent=\(Int((options.randomness * 100).rounded())) quiet_minutes=\(Int(options.quietMinutes)) title_opt_in=\(options.shareWindowTitle) learn_habits=\(options.learnHabits)")
+        log.note("companion settings enabled=\(options.enabled) agent_enabled=\(options.usePi) probability_percent=\(Int((options.randomness * 100).rounded())) quiet_minutes=\(Int(options.quietMinutes)) title_opt_in=\(options.shareWindowTitle) learn_habits=\(options.learnHabits)")
     }
     private func cancelAutomatic(_ reason: String) {
-        if let attempt { log.note("companion id=\(attempt) canceled reason=\(reason) stage=\(advisor.isBusy ? "pi" : "wait_or_context")") }
+        if let attempt { log.note("companion id=\(attempt) canceled reason=\(reason) stage=\(advisor.isBusy ? "agent" : "wait_or_context")") }
         attempt = nil
         pending?.cancel(); pending = nil; generation = UUID(); advisor.cancel()
     }
@@ -122,9 +122,9 @@ import ChatCore
         if previousHabits != habits { scheduleHabitsWrite() }
         let source = "companion event=\(signal) category=\(category.rawValue)"
         guard chatAvailable else { log.note("\(source) ignored=chat_busy"); return }
-        guard options.usePi else { log.note("\(source) ignored=pi_disabled"); return }
+        guard options.usePi else { log.note("\(source) ignored=agent_disabled"); return }
         if let attempt {
-            log.note("\(source) id=\(attempt) context_updated stage=\(advisor.isBusy ? "pi" : "wait_or_context")")
+            log.note("\(source) id=\(attempt) context_updated stage=\(advisor.isBusy ? "agent" : "wait_or_context")")
             return
         }
         let delay: TimeInterval
@@ -163,10 +163,10 @@ import ChatCore
             let prompt = CompanionSpeech.activityPrompt(recent, habits: patterns, humor: self.options.humor, title: title, cue: cue)
             let requestRevision = self.contextRevision, requestPID = current.app.processIdentifier
             self.gate.record(at: self.now)
-            self.log.note("companion id=\(trace) requesting_pi signals=\(recent.count) patterns=\(patterns.count) cue=\(cue?.kind.rawValue ?? "title_only") title_included=\(hasTitle)")
+            self.log.note("companion id=\(trace) requesting_agent signals=\(recent.count) patterns=\(patterns.count) cue=\(cue?.kind.rawValue ?? "title_only") title_included=\(hasTitle)")
             let accepted = self.advisor.request(prompt: prompt, trace: { [log = self.log] status in
-                log.note("pi source=companion id=\(trace) \(status)")
-            }) { [weak self] text in
+                log.note("agent source=companion id=\(trace) \(status)")
+            }, notifyOnCancel: true) { [weak self] text in
                 guard let self, let current = self.currentForeground(token: token, trace: trace) else { return }
                 self.finishAttempt()
                 guard let text else { return }
@@ -203,17 +203,17 @@ import ChatCore
     func preview() {
         let trace = UUID().uuidString
         log.note("self_test id=\(trace) local_bubble")
-        showPreview("这是一条测试气泡，没有请求 pi。", trace)
+        showPreview("这是一条测试气泡，没有请求模型。", trace)
     }
-    func testPi() {
-        guard !diagnosticAdvisor.isBusy else { log.note("self_test pi_already_running"); return }
+    func testAgent() {
+        guard !diagnosticAdvisor.isBusy else { log.note("self_test agent_already_running"); return }
         let trace = UUID().uuidString
-        log.note("self_test id=\(trace) requesting_pi")
+        log.note("self_test id=\(trace) requesting_agent")
         diagnosticAdvisor.request(prompt: "这是一次连接自检。请只回复：连接正常。", trace: { [log] status in
-            log.note("pi source=self_test id=\(trace) \(status)")
+            log.note("agent source=self_test id=\(trace) \(status)")
         }) { [weak self] text in
             guard let self, text != nil else { return }
-            self.showPreview("pi 已返回回复。", trace)
+            self.showPreview("\(self.diagnosticAdvisor.agentName) 已返回回复。", trace)
         }
     }
     private func loadHabitsIfNeeded() {
@@ -293,7 +293,7 @@ struct CompanionSettings: View {
             }
             Text("抽中后随机等 12–60 秒，继续把常规应用切换串进同一段上下文，不重新抽签。开始手动聊天、休眠或进入排除的应用时取消。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Toggle("允许 pi 主动发起闲聊", isOn: $companion.options.usePi)
+            Toggle("允许当前 Agent 主动发起闲聊", isOn: $companion.options.usePi)
             Text("用行为线索找一个能接着聊的话题，而不是点评操作。线索不足就安静，关闭后不会用本地固定话术代替。新推送入当前会话后可以直接语音接话；旧消息仍可在「主动消息」里选中引用。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -301,11 +301,11 @@ struct CompanionSettings: View {
                 Spacer()
                 Button("清除习惯摘要") { companion.clearHabits() }
             }
-            Text("本机只保存最近 7 天的类别组合计数，不保存操作流水；让 pi 生成时，最多附两条与当前情境相关的重复组合。关闭后停止学习和使用，也可以随时清除旧摘要。")
+            Text("本机只保存最近 7 天的类别组合计数，不保存操作流水；让当前 Agent 生成时，最多附两条与当前情境相关的重复组合。关闭后停止学习和使用，也可以随时清除旧摘要。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             Button("检查或请求辅助功能权限") { ForegroundTitleReader.requestAuthorization() }
-            Toggle("也把窗口标题发送给 pi", isOn: $companion.options.shareWindowTitle)
+            Toggle("也把窗口标题发送给当前 Agent", isOn: $companion.options.shareWindowTitle)
                 .disabled(!companion.options.enabled || !companion.options.usePi)
             if companion.options.shareWindowTitle {
                 Text("仅在抽中后读取受支持应用的标题，可能包含文件名；过滤无法识别所有私密标题。浏览器标题不读取。未授权时不会读取标题。")
