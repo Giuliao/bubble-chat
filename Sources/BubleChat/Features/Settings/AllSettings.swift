@@ -10,6 +10,15 @@ import ChatCore
     @Published var codexPath = ""
     @Published var codexHome = ""
     @Published var codexModel = ""
+    @Published var dshPath = ""
+    @Published var dshModel = ""
+    @Published var dshPermission: AgentPermission = .approval
+    @Published var dshKeyInput = ""
+    @Published private(set) var dshKeySaved = false
+    @Published private(set) var dshInstalled = false
+    @Published private(set) var dshInstalling = false
+    @Published private(set) var dshMessage = ""
+    @Published private(set) var dshError = false
     @Published var piPermission: AgentPermission = .approval
     @Published var codexPermission: AgentPermission = .approval
     @Published private(set) var message = ""
@@ -29,6 +38,8 @@ import ChatCore
             path = c.piPath ?? ""; model = c.model ?? ""; profile = c.piAgentDir ?? ""; extensions = c.loadPiExtensions == true
             codexPath = c.codexPath ?? ""; codexHome = c.codexHome ?? ""; codexModel = c.codexModel ?? ""
             piPermission = c.piPermission ?? .approval; codexPermission = c.codexPermission ?? .approval
+            dshPath = c.dshPath ?? ""; dshModel = c.dshModel ?? ""; dshPermission = c.dshPermission ?? .approval
+            dshInstalled = DSHRuntime.installed(at: root); dshKeySaved = DSHRuntime.hasSavedKey(at: root)
         }
         catch { message = error.localizedDescription; isError = true }
     }
@@ -37,6 +48,8 @@ import ChatCore
         func optional(_ text: String) -> String? { let t = text.trimmingCharacters(in: .whitespacesAndNewlines); return t.isEmpty ? nil : t }
         c.piPath = optional(path); c.piAgentDir = optional(profile); c.model = optional(model)
         c.codexPath = optional(codexPath); c.codexHome = optional(codexHome); c.codexModel = optional(codexModel)
+        c.dshPath = optional(dshPath); c.dshModel = optional(dshModel)
+        if (c.dshPermission ?? .approval) != dshPermission { c.dshPermission = dshPermission }
         if (c.piPermission ?? .approval) != piPermission { c.piPermission = piPermission }
         if (c.codexPermission ?? .approval) != codexPermission { c.codexPermission = codexPermission }
         if (c.loadPiExtensions == true) != extensions { c.loadPiExtensions = extensions }
@@ -46,7 +59,7 @@ import ChatCore
     func save(activeAgent: String) -> Bool {
         guard !codexLogin.busy, let c = edited, let saved else { return false }
         do {
-            for (backend, path) in [("Pi", c.piPath), ("Codex", c.codexPath)] {
+            for (backend, path) in [("Pi", c.piPath), ("Codex", c.codexPath), ("DSH", c.dshPath)] {
                 guard let p = path else { continue }
                 let s = (p as NSString).expandingTildeInPath; var dir: ObjCBool = false
                 guard s.hasPrefix("/"), FileManager.default.fileExists(atPath: s, isDirectory: &dir), !dir.boolValue, FileManager.default.isExecutableFile(atPath: s) else { throw ChatFailure("\(backend) 路径需指向可执行文件。") }
@@ -57,16 +70,40 @@ import ChatCore
                 guard s.hasPrefix("/"), FileManager.default.fileExists(atPath: s, isDirectory: &dir), dir.boolValue else { throw ChatFailure("\(backend) 配置目录不存在，请检查路径。") }
             }
             let loginChanged = saved.codexPath != c.codexPath || saved.codexHome != c.codexHome
-            let reconnect = activeAgent == "codex"
-                ? loginChanged || saved.codexModel != c.codexModel || saved.codexPermission != c.codexPermission
-                : activeAgent == "pi" && (saved.piPath != c.piPath || saved.piAgentDir != c.piAgentDir ||
-                                           saved.model != c.model || saved.piPermission != c.piPermission ||
-                                           saved.loadPiExtensions != c.loadPiExtensions)
+            let reconnect: Bool
+            switch activeAgent {
+            case "codex": reconnect = loginChanged || saved.codexModel != c.codexModel || saved.codexPermission != c.codexPermission
+            case "dsh": reconnect = saved.dshPath != c.dshPath || saved.dshModel != c.dshModel || saved.dshPermission != c.dshPermission
+            default: reconnect = saved.piPath != c.piPath || saved.piAgentDir != c.piAgentDir || saved.model != c.model ||
+                saved.piPermission != c.piPermission || saved.loadPiExtensions != c.loadPiExtensions
+            }
             try c.saveConnection(at: root); self.saved = c; isError = false
             message = reconnect ? "连接设置已保存，重新连接后生效。" : "连接设置已保存。"
             if loginChanged { codexLogin = .idle; refreshCodexLogin() }
             return reconnect
         } catch { isError = true; message = error.localizedDescription; return false }
+    }
+
+    func installDSH() {
+        guard !dshInstalling else { return }
+        dshInstalling = true; dshMessage = ""; dshError = false
+        DSHRuntime.install(at: root) { [weak self] result in
+            guard let self else { return }
+            self.dshInstalling = false
+            switch result {
+            case .success: self.dshInstalled = true; self.dshMessage = "专用 DSH 已安装。"
+            case .failure(let error): self.dshError = true; self.dshMessage = error.localizedDescription
+            }
+        }
+    }
+    func updateDSHKey(remove: Bool = false) -> Bool {
+        do {
+            if remove { try DSHRuntime.removeKey(at: root) }
+            else { try DSHRuntime.saveKey(dshKeyInput, at: root) }
+            dshKeyInput = ""; dshKeySaved = !remove; dshError = false
+            dshMessage = remove ? "已移除应用专用 API Key。" : "API Key 已保存，尚未验证认证。"
+            return true
+        } catch { dshError = true; dshMessage = error.localizedDescription; return false }
     }
 
     var usesDedicatedCodex: Bool { CodexSetup.usesManagedProfile(saved?.codexHome, at: root) }
@@ -302,8 +339,9 @@ struct AllSettings: View {
             if chat.phase == .connecting { ProgressView("正在连接并同步当前对话…").controlSize(.small) }
             if let notice = chat.notice { Text(notice).font(.caption).foregroundStyle(.orange) }
         }
-        if selected == "codex" { codexSection; piSection }
-        else { piSection; codexSection }
+        if selected == "dsh" { dshSection; piSection; codexSection }
+        else if selected == "codex" { codexSection; piSection; dshSection }
+        else { piSection; codexSection; dshSection }
         HStack {
             Text(connection.message.isEmpty ? "留空沿用默认值；保存后下次连接生效。" : connection.message)
                 .font(.caption).foregroundColor(connection.isError ? .orange : .secondary)
@@ -339,6 +377,40 @@ struct AllSettings: View {
                 Label("可在当前用户权限下执行命令、访问文件和网络，不再逐次审批。仅用于主动聊天。", systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange)
             }
+        }
+    }
+
+    private var dshSection: some View {
+        SettingsCard("DeepSeek Harness", symbol: "terminal") {
+            HStack {
+                Text(connection.dshInstalled ? "专用 DSH 已安装" : "专用 DSH 尚未安装").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                if connection.dshInstalling { ProgressView().controlSize(.small) }
+                else if !connection.dshInstalled { Button("安装专用 DSH") { connection.installDSH() } }
+            }
+            Text("安装到 Buble Chat 专用目录，不替换终端里的 dsh。需要 Node.js 24.9 或更新版本。")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                SecureField(connection.dshKeySaved ? "已保存 API Key，输入可替换" : "DeepSeek API Key", text: $connection.dshKeyInput)
+                Button("保存 Key") { if connection.updateDSHKey(), chat.agentID == "dsh" { chat.markConnectionChanged() } }
+                    .disabled(connection.dshKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || chat.phase == .connecting)
+                if connection.dshKeySaved {
+                    Button("移除 Key") { if connection.updateDSHKey(remove: true), chat.agentID == "dsh" { chat.markConnectionChanged() } }
+                        .disabled(chat.phase == .connecting)
+                }
+            }
+            if !connection.dshMessage.isEmpty {
+                Text(connection.dshMessage).font(.caption).foregroundColor(connection.dshError ? .orange : .secondary)
+            }
+            DisclosureGroup("高级设置") {
+                Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 5) {
+                    GridRow { Text("可执行文件"); TextField("应用专用 DSH", text: $connection.dshPath) }
+                    GridRow { Text("模型"); TextField(DSHRuntime.defaultModel, text: $connection.dshModel) }
+                }.padding(.top, 4)
+            }
+            permissions("DeepSeek 工具权限", selection: $connection.dshPermission)
+            Text("常规审批使用 DSH 的工作区沙箱。仅在可以展示操作详情时请求确认。")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 

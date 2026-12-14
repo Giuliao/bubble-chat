@@ -1,0 +1,97 @@
+import { open, unlink } from 'node:fs/promises';
+import { watch } from 'node:fs';
+import { join } from 'node:path';
+
+// Loaded only in Buble's dedicated DSH profile, alongside the original ACP server.
+// A private, one-slot mailbox keeps ACP's stdin owned by the upstream transport.
+export const name = 'buble-dsh';
+export const inject = ['sessions', 'agents', 'permissionPresets'];
+const bytesLimit = 2_000_000;
+
+function write(method, params) {
+  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
+}
+
+export function apply(ctx, config) {
+  const directory = config.directory;
+  const mailbox = join(directory, 'request.json');
+  const phase = new Map();
+  ctx.on('agent/status', ({ agent, status }) => phase.set(agent.session.id, status));
+  ctx.on('session/event', (session, event) => {
+    if (event.type === 'turn/end' && session.header.origin !== 'subagent') {
+      write('buble/turnEnd', { sessionId: session.id, reason: event.data.reason.kind });
+    }
+  });
+  let disposed = false;
+  let draining = false;
+  let dirty = false;
+  async function drain() {
+    if (disposed || draining) return;
+    draining = true;
+    try {
+      do {
+        dirty = false;
+        let file;
+        try { file = await open(mailbox, 'r'); } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+        let raw;
+        try {
+          await unlink(mailbox);
+          if ((await file.stat()).size > bytesLimit) throw new Error('request too large');
+          raw = await file.readFile();
+        } finally { await file.close(); }
+        if (disposed) return;
+        const request = JSON.parse(raw.toString('utf8'));
+        try {
+          if (raw.length > bytesLimit) throw new Error('request too large');
+          const session = ctx.sessions.get(request.session);
+          if (!session || phase.get(request.session) === 'running') throw new Error('session unavailable');
+          if (request.method !== 'prepare' && request.method !== 'deliver') throw new Error('unsupported');
+          const rows = request.rows;
+          if (!Array.isArray(rows) || (request.method === 'deliver' && (rows.length !== 1 || rows[0]?.role !== 'assistant'))) throw new Error('invalid rows');
+          if (request.method === 'prepare' && !['workspace-write', 'danger-full-access'].includes(request.permission)) throw new Error('invalid mode');
+          for (const row of rows) {
+            if (!['user','assistant'].includes(row.role) || typeof row.text !== 'string' || !row.text.trim() ||
+                typeof row.id !== 'string' || !/^[\da-f-]{36}$/i.test(row.id)) throw new Error('invalid row');
+          }
+          const before = session.deriveMessages();
+          const userFacing = messages => messages.filter(m => m.role === 'user' || m.role === 'assistant');
+          if (request.method === 'prepare' && userFacing(before).length !== 0) throw new Error('target already has history');
+          if (request.method === 'prepare') ctx.permissionPresets.set(session, request.permission);
+          // Standalone imported surface entries. Do not submit inbox items, call the model,
+          // or re-create tool calls. The original author role remains in model context.
+          const boundary = ctx.agents.turnBoundaryOf(session);
+          if (boundary.openTurnStartSeq !== null) throw new Error('open turn');
+          const turn = boundary.lastTurn;
+          const batch = rows.flatMap(row => {
+            const content = [{ type: 'text', text: row.text }];
+            const surface = { surfaceOp: 'append' };
+            if (row.role === 'user') return [['user/message', { id: row.id, role: row.role, content, source: { kind: 'user' } }, surface]];
+            // A closed accounting step outside any live turn. No fake tool call, usage,
+            // request, or turn-end notification; the agent's live turn counter is unchanged.
+            const step = 0;
+            return [['step/start', { turn, step }], ['assistant/message', { turn, step, stream: [], message: {
+              id: row.id, role: row.role, content, source: { kind: 'model', provider: 'buble-chat-import', model: 'buble-chat-import' }
+            } }, surface], ['step/end', { turn, step }]];
+          });
+          if (batch.length) session.append(batch);
+          const observed = userFacing(session.deriveMessages()).slice(userFacing(before).length);
+          if (observed.length !== rows.length || observed.some((m,i) => m.id !== rows[i].id || m.role !== rows[i].role ||
+            m.content.length !== 1 || m.content[0].type !== 'text' || m.content[0].text !== rows[i].text)) throw new Error('history verification failed');
+          await ctx.sessions.flush(session);
+          const permission = ctx.permissionPresets.current(session);
+          if (request.method === 'prepare' && permission !== request.permission) throw new Error('permission verification failed');
+          write('buble/receipt', { id: request.id, ok: true, count: observed.length, permission });
+        } catch {
+          write('buble/receipt', { id: request.id, ok: false });
+        }
+      } while (dirty && !disposed);
+    } catch {
+      write('buble/failure', {});
+    } finally { draining = false; }
+  }
+  const watcher = watch(directory, (_event, file) => {
+    if (file == null || String(file) === 'request.json') { dirty = true; void drain(); }
+  });
+  watcher.on('error', () => write('buble/failure', {}));
+  ctx.effect(() => () => { disposed = true; watcher.close(); });
+}

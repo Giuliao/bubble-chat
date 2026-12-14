@@ -12,6 +12,9 @@ public struct Configuration: Decodable, Equatable {
     public var codexPath: String?
     public var codexModel: String?
     public var codexHome: String?
+    public var dshPath: String?
+    public var dshModel: String?
+    public var dshPermission: AgentPermission?
     public var piPath: String?
     public var model: String?
     // nil: let pi resolve its own profile, including an inherited PI_CODING_AGENT_DIR.
@@ -39,7 +42,8 @@ public struct Configuration: Decodable, Equatable {
         let data = try Data(contentsOf: file)
         guard var json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw ChatFailure("app.json 不是有效的配置对象，未写入。") }
         for (key, text) in [("piPath", piPath), ("piAgentDir", piAgentDir), ("model", model), ("codexPath", codexPath), ("codexModel", codexModel), ("codexHome", codexHome),
-                            ("piPermission", piPermission?.rawValue), ("codexPermission", codexPermission?.rawValue)] {
+                            ("piPermission", piPermission?.rawValue), ("codexPermission", codexPermission?.rawValue),
+                            ("dshPath", dshPath), ("dshModel", dshModel), ("dshPermission", dshPermission?.rawValue)] {
             let v = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if v.isEmpty { json.removeValue(forKey: key) } else { json[key] = v }
         }

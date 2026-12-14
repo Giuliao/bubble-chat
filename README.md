@@ -106,7 +106,7 @@ open dist/BubleChat.app
 
 ## 切换聊天后端
 
-「设置 → Agent 连接」选择 Pi 或 Codex，再点「切换后端」。Pi 仍是默认后端。安装 Codex CLI 后，点 Codex 区的「启用专用配置并登录…」即可由应用创建并保存专用目录、检查登录，并在需要时打开默认浏览器授权。页面显示「专用配置已登录」后，再点「切换后端」。已有专用配置可直接点「在浏览器登录…」或检查状态；登录不会自动切换后端，也不会触发聊天请求。授权由 Codex CLI 完成，文件凭据由 CLI 保存在 `~/.config/buble-chat/codex-profile`，不改动终端的配置、MCP 或登录。
+「设置 → Agent 连接」选择 Pi、Codex 或 DeepSeek，再点「切换后端」。Pi 仍是默认后端。安装 Codex CLI 后，点 Codex 区的「启用专用配置并登录…」即可由应用创建并保存专用目录、检查登录，并在需要时打开默认浏览器授权。页面显示「专用配置已登录」后，再点「切换后端」。已有专用配置可直接点「在浏览器登录…」或检查状态；登录不会自动切换后端，也不会触发聊天请求。授权由 Codex CLI 完成，文件凭据由 CLI 保存在 `~/.config/buble-chat/codex-profile`，不改动终端的配置、MCP 或登录。
 
 「高级设置」可指定 `codexPath`、`codexHome`、`codexModel`。自定义配置目录可继续使用，留空时仍由 Codex CLI 自行解析。专用登录入口不会向自定义目录写入凭据；专用目录可添加自己的模型、网络搜索或 MCP 配置，应用不会覆盖。
 
@@ -119,10 +119,19 @@ open dist/BubleChat.app
 
 切换保留当前会话 ID、草稿和未读引用；只同步当前会话中的聊天正文及已入会话的推送，不导入其他历史会话、RSS 原文或后台观察记录。长对话超过同步限制时拒绝，不截断本地记录。切换本身不启动模型轮次；下一次发消息时，对话上下文由所选后端交给其模型服务。RSS 与主动提醒仍用独立 Pi 进程生成。
 
+### DeepSeek Harness
+
+在「设置 → Agent 连接」选择 **DeepSeek**。点击「安装专用 DSH」后，应用通过 npm 将官方 `@deepseek-ai/dsh@0.2.2-rc.5` 安装到 `~/.config/buble-chat/dsh-runtime/`，需要 Node.js 24.9 或更新版本。也可在高级设置中填写兼容的 DSH 可执行文件，但不会使用终端的 `~/.dsh`。在 DeepSeek 卡片中保存 API Key 后点「切换后端」。保存凭据与切换都不会发送测试消息；实际认证由 DSH 在发送时完成。
+
+- Key 与 `app.json` 分开，保存在 `dsh-profile` 的仅本机用户可读文件中，不传到命令行参数。完全访问下，Agent 工具与用户账号同权，不应把这套存储视作对 Agent 的独立安全隔离。
+- DSH 支持独立模型设置（默认 `deepseek-flash`）和权限设置。常规审批使用原生 `workspace-write`；只有 ACP 给出可供核对的具体工具调用时才展示一次性审批。完全访问使用 DSH 的 `danger-full-access`。设置保存后重新连接生效。
+- 打开的主会话以 Buble 的统一聊天记录为准，其他历史会话不做批量导入。切换、重连或重开时，从当前会话的完整正文创建新的 DSH 原生会话。不会重放工具或自动压缩历史；超过导入上限时不切换。DSH 的原生工具执行状态只用于当前连接，不随聊天正文迁移。
+- DSH 通过 ACP 标准输入输出接收聊天、取消和审批。已提交的正文块接入现有气泡打字效果，不是逐 token 流式。后台建议和 RSS 总结仍走隔离的 Pi；已写入聊天的推送会跟随当前会话。
+
 ## 进程与协议
 
 - `ChatSession` 负责本地会话、同步事务、统一事件；`Agents/ChatAdapter.swift` 定义主接口与可选的历史/推送能力，通过 `AgentRegistry` 注册，不在 UI 或状态机硬编码后端分流。新增后端时实现适配器，注册构造入口，提交对应协议测试。
-- 两种 CLI 均由 `Process` 直接启动，用 stdin/stdout 的 JSONL 通信，不拼接 shell 命令或开放监听端口。Pi 使用 `--mode rpc`，对其原生 JSONL 校验前缀后追加缺失消息；Codex 使用 App Server 和临时线程。Codex 重连从本地记录重建线程，不向同一线程重试结果不明的导入。
+- 三种 CLI 均由 `Process` 直接启动，用 stdin/stdout 的 JSONL 通信，不拼接 shell 命令或开放监听端口。Pi 使用 `--mode rpc`，校验原生历史前缀后追加；Codex 使用 App Server 和临时线程；DSH 使用 `--profile acp` 和专用会话桥接。Codex、DSH 的连接会话从本地记录重建，不在同一会话重试结果不明的导入。
 - Pi 的原文件保留在 `sessions/`。已打开会话的完整记录额外保存在 `transcripts/`，后端选择保存在 `agent-selection.json`；历史浏览不调用模型。应用退出先关闭 stdin，必要时仅终止自己启动的子进程。
 
 ## 验证
@@ -130,9 +139,10 @@ open dist/BubleChat.app
 ```sh
 sh scripts/test.sh
 BUBLE_TEST_PI="$(command -v pi)" BUBLE_TEST_CODEX="$(command -v codex)" sh scripts/test.sh
+BUBLE_TEST_DSH="$HOME/.config/buble-chat/dsh-runtime/0.2.2-rc.5/node_modules/.bin/dsh" sh scripts/test.sh --filter DSHIntegrationTests
 ```
 
-普通回归包含模拟第三适配器和 Codex JSONL 替身。设置环境变量后，另用真实 Pi 对接本地模型替身，验证 Pi → Codex 替身 → Pi 的回切和恢复；用真实 Codex 0.172.0 与临时配置验证握手、权限检查和导入，不启动模型轮次。测试不需要真实凭据，不写入用户的聊天目录。测试机需有 `/usr/bin/python3`；运行 App 本身不需要 Python。
+普通回归包含模拟第三适配器和 Codex JSONL 替身。设置环境变量后，另用真实 Pi 对接本地模型替身，验证 Pi → Codex 替身 → Pi 的回切和恢复；用真实 Codex 0.172.0 与临时配置验证握手、权限检查和导入，不启动模型轮次。真实 DSH 测试连接回环模型，核验完整角色与正文、原生权限、取消和推送去重。测试不需要真实凭据，不写入用户的聊天目录。测试机需有 `/usr/bin/python3`；运行 App 本身不需要 Python。
 
 ## 工程结构
 

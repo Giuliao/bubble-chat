@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 swift build -c release --product BubleChat
 bin=$(swift build -c release --show-bin-path)
-app=dist/BubleChat.app
+app=${1:-dist/BubleChat.app}
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 # Compile the same master artwork to all conventional Finder/Dock resolutions before signing.
 icon_tmp=$(mktemp -d)
@@ -13,6 +13,7 @@ swift scripts/render-icon.swift Assets/BubbleArtwork.png "$icon_tmp/BubleChat.ic
 iconutil -c icns "$icon_tmp/BubleChat.iconset" -o "$icon_tmp/BubleChat.icns"
 cp "$icon_tmp/BubleChat.icns" "$app/Contents/Resources/BubleChat.icns"
 cp Sources/ChatCore/Resources/buble-session.ts "$app/Contents/Resources/buble-session.ts"
+cp Sources/ChatCore/Resources/buble-dsh.mjs "$app/Contents/Resources/buble-dsh.mjs"
 rm -rf "$icon_tmp"
 trap - EXIT
 # Replace the file rather than truncating the executable of a running instance.

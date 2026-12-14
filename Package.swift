@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS(.v13)],
     products: [.executable(name: "BubleChat", targets: ["BubleChat"])],
     targets: [
-        .target(name: "ChatCore", resources: [.copy("Resources/buble-session.ts")]),
+        .target(name: "ChatCore", resources: [.copy("Resources/buble-session.ts"), .copy("Resources/buble-dsh.mjs")]),
         .target(name: "BubbleDesktop", dependencies: ["ChatCore"]),
         .target(name: "RSSFeature", linkerSettings: [.linkedLibrary("sqlite3")]),
         .target(name: "VoiceFeature"),

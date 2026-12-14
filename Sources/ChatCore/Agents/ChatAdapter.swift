@@ -58,7 +58,8 @@ public struct AgentRegistry {
     }
     public static let standard = AgentRegistry(backends: [
         .init(id: "pi", name: "Pi") { PiChatAdapter(root: $0, environment: $1) },
-        .init(id: "codex", name: "Codex") { try CodexChatAdapter(root: $0, environment: $1) }
+        .init(id: "codex", name: "Codex") { try CodexChatAdapter(root: $0, environment: $1) },
+        .init(id: "dsh", name: "DeepSeek") { try DSHChatAdapter(root: $0, environment: $1) }
     ], defaultID: "pi")
 }
 
