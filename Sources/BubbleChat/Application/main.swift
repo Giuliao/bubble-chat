@@ -152,10 +152,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             window.contentMinSize = NSSize(width: 640, height: 360)
             let room = (panel?.screen ?? NSScreen.main)?.visibleFrame.size ?? NSSize(width: 1100, height: 800)
             window.setContentSize(NSSize(width: min(800, room.width - 30), height: min(480, room.height - 64)))
-            window.level = .floating; window.center(); preferencesWindow = window
+            window.level = NSApp.isActive ? .floating : .normal
+            window.center(); preferencesWindow = window
         }
         NSApp.activate(ignoringOtherApps: true); preferencesWindow?.makeKeyAndOrderFront(nil)
     }
+
+    // Keep Settings above our floating chat only while Bubble Chat is active.
+    // A normal-level Settings window can sit behind Finder without losing its state.
+    func applicationDidBecomeActive(_ note: Notification) { preferencesWindow?.level = .floating }
+    func applicationDidResignActive(_ note: Notification) { preferencesWindow?.level = .normal }
+
     func applicationDidFinishLaunching(_ note: Notification) {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
         let trusted = ForegroundTitleReader.authorized
