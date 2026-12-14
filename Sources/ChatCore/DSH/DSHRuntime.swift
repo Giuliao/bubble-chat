@@ -1,14 +1,9 @@
 import Foundation
 
 public enum DSHRuntime {
-    public static let version = "0.2.2-rc.5"
     public static let defaultModel = "deepseek-flash"
     private static let modes: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
     static func home(_ root: URL) -> URL { root.appendingPathComponent("dsh-profile", isDirectory: true) }
-    public static func executable(at root: URL) -> URL {
-        root.appendingPathComponent("dsh-runtime/\(version)/node_modules/.bin/dsh")
-    }
-    public static func installed(at root: URL) -> Bool { FileManager.default.isExecutableFile(atPath: executable(at: root).path) }
     private static func credentials(_ root: URL) -> URL { home(root).appendingPathComponent("buble-credentials.json") }
     public static func hasSavedKey(at root: URL) -> Bool { FileManager.default.fileExists(atPath: credentials(root).path) }
 
@@ -47,54 +42,32 @@ public enum DSHRuntime {
         ["/opt/homebrew/bin", "/usr/local/bin", env["PATH"], "/usr/bin:/bin"].compactMap { $0 }.joined(separator: ":")
     }
 
-    public static func install(at root: URL, completion: @escaping (Result<Void, Error>) -> Void) {
-        DispatchQueue.global(qos: .utility).async {
-            let result = Result { try installSync(at: root) }
-            DispatchQueue.main.async { completion(result) }
+    /// A configured path is authoritative; a broken override is never silently ignored.
+    static func resolveExecutable(_ override: String?, environment: [String: String], homeDirectory: URL,
+                                  fallbackDirectories: [String] = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]) throws -> URL {
+        func executable(_ path: String) -> Bool {
+            var isDirectory: ObjCBool = false
+            let fm = FileManager.default
+            return path.hasPrefix("/") && fm.fileExists(atPath: path, isDirectory: &isDirectory)
+                && !isDirectory.boolValue && fm.isExecutableFile(atPath: path)
         }
-    }
-    private static func installSync(at root: URL) throws {
-        if installed(at: root) { return }
-        let fm = FileManager.default
-        let runtime = executable(at: root).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let parent = runtime.deletingLastPathComponent()
-        try makePrivate(parent)
-        let staging = parent.appendingPathComponent(".install-" + UUID().uuidString)
-        try makePrivate(staging); defer { try? fm.removeItem(at: staging) }
-        var env = ["HOME": fm.homeDirectoryForCurrentUser.path, "PATH": path(ProcessInfo.processInfo.environment), "TMPDIR": NSTemporaryDirectory()]
-        env["npm_config_userconfig"] = "/dev/null"; env["npm_config_globalconfig"] = "/dev/null"
-        env["npm_config_cache"] = staging.appendingPathComponent("cache").path
-        try run("node", ["-e", "const [a,b]=process.versions.node.split('.').map(Number);process.exit(a>24||a===24&&b>=9?0:1)"], cwd: staging, env: env,
-                failure: "安装 DSH 需要 Node.js 24.9 或更新版本，并能从 PATH 找到 node。")
-        try run("npm", ["install", "--prefix", staging.path, "--registry", "https://registry.npmjs.org", "--ignore-scripts", "--no-audit", "--no-fund", "--save-exact", "@deepseek-ai/dsh@\(version)"],
-                cwd: staging, env: env, failure: "无法安装官方 DSH，请检查 npm 和网络后重试。")
-        let manifest = staging.appendingPathComponent("node_modules/@deepseek-ai/dsh/package.json")
-        let package = try JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? Object
-        guard package?["name"] as? String == "@deepseek-ai/dsh", package?["version"] as? String == version,
-              fm.isExecutableFile(atPath: staging.appendingPathComponent("node_modules/.bin/dsh").path) else {
-            throw ChatFailure("无法验证安装的 DSH 版本。")
+        if let override, !override.isEmpty {
+            let value = (override as NSString).expandingTildeInPath
+            guard executable(value) else { throw ChatFailure("DSH 路径不可执行：\(override)。请在「Agent 连接」更正路径或留空自动查找。") }
+            return URL(fileURLWithPath: value)
         }
-        let payload = staging.appendingPathComponent("runtime", isDirectory: true)
-        try makePrivate(payload)
-        try fm.moveItem(at: staging.appendingPathComponent("node_modules"), to: payload.appendingPathComponent("node_modules"))
-        do { try fm.moveItem(at: payload, to: runtime) }
-        catch { if !installed(at: root) { throw error } }
-    }
-    private static func run(_ command: String, _ arguments: [String], cwd: URL, env: [String: String], failure: String) throws {
-        let process = Process(); process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = [command] + arguments; process.environment = env; process.currentDirectoryURL = cwd
-        process.standardInput = FileHandle.nullDevice; process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { throw ChatFailure(failure) }
-        let timer = DispatchWorkItem { if process.isRunning { process.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 180, execute: timer)
-        process.waitUntilExit(); timer.cancel()
-        guard process.terminationStatus == 0 else { throw ChatFailure(failure) }
+        let directories = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
+            + [homeDirectory.appendingPathComponent(".local/bin").path] + fallbackDirectories
+        if let match = directories.lazy.filter({ $0.hasPrefix("/") })
+            .map({ URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent("dsh") })
+            .first(where: { executable($0.path) }) { return match }
+        throw ChatFailure("未找到系统已安装的 dsh。请检查终端的 dsh，或在「Agent 连接」指定其绝对路径。")
     }
 
     static func launch(root: URL, config: Configuration, environment: [String: String], mailbox: URL) throws -> Process {
-        let fm = FileManager.default
-        let executable = config.dshPath.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) } ?? executable(at: root)
-        guard fm.isExecutableFile(atPath: executable.path) else { throw ChatFailure("请先在设置里安装专用 DSH，或指定已安装的兼容版本。") }
+        let homeDirectory = environment["HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
+            ?? FileManager.default.homeDirectoryForCurrentUser
+        let executable = try resolveExecutable(config.dshPath, environment: environment, homeDirectory: homeDirectory)
         guard let bridge = Bundle.main.url(forResource: "buble-dsh", withExtension: "mjs")
             ?? Bundle.module.url(forResource: "buble-dsh", withExtension: "mjs") else { throw ChatFailure("应用缺少 DSH 桥接资源。") }
         try makePrivate(home(root))

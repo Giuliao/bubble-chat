@@ -37,7 +37,11 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
                 try? FileManager.default.removeItem(at: dir)
                 guard let self else { return }
                 self.child = nil; self.directory = nil
-                if !self.retired { self.fail(note + "请检查 DSH 和 Node.js 版本及专用配置。") }
+                if !self.retired {
+                    if self.session == nil {
+                        self.fail("系统 dsh 未能启动兼容的 ACP 会话（\(process.executableURL?.path ?? "dsh")）。请检查 dsh、Node.js 版本及 DeepSeek 配置。")
+                    } else { self.fail(note) }
+                }
                 let done = self.exits; self.exits.removeAll(); done.forEach { $0() }
             })
             child = pipe; directory = dir
@@ -45,7 +49,7 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
                 guard let self, !self.retired else { return }
                 guard let reply = try? result.get(), reply["protocolVersion"] as? Int == 1,
                       (reply["agentInfo"] as? Object)?["name"] as? String == "deepseek-harness-acp" else {
-                    self.fail("未检测到兼容的官方 DeepSeek Harness ACP。请安装应用专用版本。"); return
+                    self.fail("系统 dsh 未通过 DeepSeek Harness ACP 兼容性检查。请检查 dsh 版本或在「Agent 连接」指定兼容版本。"); return
                 }
                 self.request("session/new", ["cwd": process.currentDirectoryURL!.path, "mcpServers": []]) { [weak self] result in
                     guard let self, !self.retired else { return }

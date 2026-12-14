@@ -15,8 +15,6 @@ import ChatCore
     @Published var dshPermission: AgentPermission = .approval
     @Published var dshKeyInput = ""
     @Published private(set) var dshKeySaved = false
-    @Published private(set) var dshInstalled = false
-    @Published private(set) var dshInstalling = false
     @Published private(set) var dshMessage = ""
     @Published private(set) var dshError = false
     @Published var piPermission: AgentPermission = .approval
@@ -39,7 +37,7 @@ import ChatCore
             codexPath = c.codexPath ?? ""; codexHome = c.codexHome ?? ""; codexModel = c.codexModel ?? ""
             piPermission = c.piPermission ?? .approval; codexPermission = c.codexPermission ?? .approval
             dshPath = c.dshPath ?? ""; dshModel = c.dshModel ?? ""; dshPermission = c.dshPermission ?? .approval
-            dshInstalled = DSHRuntime.installed(at: root); dshKeySaved = DSHRuntime.hasSavedKey(at: root)
+            dshKeySaved = DSHRuntime.hasSavedKey(at: root)
         }
         catch { message = error.localizedDescription; isError = true }
     }
@@ -84,18 +82,6 @@ import ChatCore
         } catch { isError = true; message = error.localizedDescription; return false }
     }
 
-    func installDSH() {
-        guard !dshInstalling else { return }
-        dshInstalling = true; dshMessage = ""; dshError = false
-        DSHRuntime.install(at: root) { [weak self] result in
-            guard let self else { return }
-            self.dshInstalling = false
-            switch result {
-            case .success: self.dshInstalled = true; self.dshMessage = "专用 DSH 已安装。"
-            case .failure(let error): self.dshError = true; self.dshMessage = error.localizedDescription
-            }
-        }
-    }
     func updateDSHKey(remove: Bool = false) -> Bool {
         do {
             if remove { try DSHRuntime.removeKey(at: root) }
@@ -382,13 +368,7 @@ struct AllSettings: View {
 
     private var dshSection: some View {
         SettingsCard("DeepSeek Harness", symbol: "terminal") {
-            HStack {
-                Text(connection.dshInstalled ? "专用 DSH 已安装" : "专用 DSH 尚未安装").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                if connection.dshInstalling { ProgressView().controlSize(.small) }
-                else if !connection.dshInstalled { Button("安装专用 DSH") { connection.installDSH() } }
-            }
-            Text("安装到 Buble Chat 专用目录，不替换终端里的 dsh。需要 Node.js 24.9 或更新版本。")
+            Text("使用系统上已安装的 dsh，不在应用内安装或更新。连接时会检查兼容性，不兼容则保留当前后端。")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 SecureField(connection.dshKeySaved ? "已保存 API Key，输入可替换" : "DeepSeek API Key", text: $connection.dshKeyInput)
@@ -404,7 +384,7 @@ struct AllSettings: View {
             }
             DisclosureGroup("高级设置") {
                 Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 5) {
-                    GridRow { Text("可执行文件"); TextField("应用专用 DSH", text: $connection.dshPath) }
+                    GridRow { Text("可执行文件"); TextField("自动查找系统 dsh", text: $connection.dshPath) }
                     GridRow { Text("模型"); TextField(DSHRuntime.defaultModel, text: $connection.dshModel) }
                 }.padding(.top, 4)
             }

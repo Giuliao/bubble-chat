@@ -27,14 +27,63 @@ import Testing
         #expect(!DSHRuntime.hasSavedKey(at: root))
     }
 
+    @Test func resolvesSystemDSHAndDoesNotFallBackFromInvalidOverride() throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: home) }
+        let userBin = home.appendingPathComponent(".local/bin")
+        let pathBin = home.appendingPathComponent("from-path")
+        let fallbackBin = home.appendingPathComponent("fallback")
+        for dir in [userBin, pathBin, fallbackBin] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            try fm.createSymbolicLink(at: dir.appendingPathComponent("dsh"), withDestinationURL: URL(fileURLWithPath: "/usr/bin/true"))
+        }
+        let env = ["PATH": "relative:\(pathBin.path)"]
+        let userDSH = userBin.appendingPathComponent("dsh"), pathDSH = pathBin.appendingPathComponent("dsh")
+        #expect(try DSHRuntime.resolveExecutable(userDSH.path, environment: env, homeDirectory: home) == userDSH)
+        #expect(try DSHRuntime.resolveExecutable(nil, environment: env, homeDirectory: home) == pathDSH)
+        #expect(try DSHRuntime.resolveExecutable(nil, environment: [:], homeDirectory: home) == userDSH)
+        #expect(throws: ChatFailure.self) { try DSHRuntime.resolveExecutable("/nonexistent/dsh", environment: env, homeDirectory: home) }
+        try fm.removeItem(at: userDSH)
+        #expect(try DSHRuntime.resolveExecutable(nil, environment: [:], homeDirectory: home, fallbackDirectories: [fallbackBin.path]) == fallbackBin.appendingPathComponent("dsh"))
+        #expect(throws: ChatFailure.self) { try DSHRuntime.resolveExecutable(nil, environment: [:], homeDirectory: home, fallbackDirectories: []) }
+    }
+
+    @Test func incompatibleSystemDSHLeavesCurrentBackendAndHistoryIntact() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        _ = try Configuration.prepare(at: root)
+        defer { try? fm.removeItem(at: root) }
+        let bin = root.appendingPathComponent("bin")
+        try fm.createDirectory(at: bin, withIntermediateDirectories: false)
+        try fm.createSymbolicLink(at: bin.appendingPathComponent("dsh"), withDestinationURL: URL(fileURLWithPath: "/usr/bin/true"))
+        let archive = SessionArchive(root: root), file = try archive.makeEmpty()
+        let transcript = [ChatLine("user", "已存在的问题"), ChatLine("assistant", "已存在的回复")]
+        try archive.remember(file); try archive.saveCanonical(transcript, for: file)
+        let local = AgentRegistration(id: "fixture", name: "Fixture") { _,_ in DSHPreviousFixture() }
+        let backend = try #require(AgentRegistry.standard.backends.first { $0.id == "dsh" })
+        let registry = AgentRegistry(backends: [local, backend], defaultID: local.id)
+        let chat = ChatSession(root: root, environment: ["HOME": root.path, "PATH": bin.path], registry: registry)
+        defer { chat.close {} }
+        chat.connect(); try await wait("原后端", chat: chat) { chat.phase == .ready }
+        #expect(chat.switchAgent("dsh"))
+        try await wait("不兼容提示", chat: chat) { chat.phase == .ready && chat.notice != nil }
+        #expect(chat.notice?.contains("ACP") == true)
+        #expect(chat.agentID == local.id)
+        #expect(chat.lines == transcript)
+        #expect(try archive.canonicalTranscript(for: file) == transcript)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["BUBLE_TEST_DSH"] != nil))
     func switchReadModelContextDeliverCancelAndReopen() async throws {
         let fm = FileManager.default
         let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString), root = temp.appendingPathComponent("app")
         var c = try Configuration.prepare(at: root)
         defer { try? fm.removeItem(at: temp) }
-        c.dshPath = ProcessInfo.processInfo.environment["BUBLE_TEST_DSH"]
-        try c.saveConnection(at: root)
+        let installedDSH = try #require(ProcessInfo.processInfo.environment["BUBLE_TEST_DSH"].map { URL(fileURLWithPath: $0) })
+        let userBin = temp.appendingPathComponent(".local/bin")
+        try fm.createDirectory(at: userBin, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: userBin.appendingPathComponent("dsh"), withDestinationURL: installedDSH)
         let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let server = Process(); server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         server.arguments = [project.appendingPathComponent("scripts/test-dsh-provider.py").path, temp.path]; try server.run()

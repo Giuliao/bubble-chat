@@ -121,7 +121,7 @@ open dist/BubleChat.app
 
 ### DeepSeek Harness
 
-在「设置 → Agent 连接」选择 **DeepSeek**。点击「安装专用 DSH」后，应用通过 npm 将官方 `@deepseek-ai/dsh@0.2.2-rc.5` 安装到 `~/.config/buble-chat/dsh-runtime/`，需要 Node.js 24.9 或更新版本。也可在高级设置中填写兼容的 DSH 可执行文件，但不会使用终端的 `~/.dsh`。在 DeepSeek 卡片中保存 API Key 后点「切换后端」。保存凭据与切换都不会发送测试消息；实际认证由 DSH 在发送时完成。
+在「设置 → Agent 连接」选择 **DeepSeek**。应用只复用本机已安装的 `dsh`：优先使用高级设置里的可执行文件路径，留空则从 `PATH`、`~/.local/bin` 和 macOS 常见安装位置查找。找不到或 ACP 不兼容时直接报错，不会自动安装、降级或切换后端。已验证官方 `@deepseek-ai/dsh@0.3.0-rc.1`，Node.js 要求以所装 CLI 为准。复用的是可执行文件，应用仍用独立配置，不读取终端的 `~/.dsh`。在 DeepSeek 卡片中保存 API Key 后点「切换后端」。保存凭据与切换都不会发送测试消息；实际认证由 DSH 在发送时完成。
 
 - Key 与 `app.json` 分开，保存在 `dsh-profile` 的仅本机用户可读文件中，不传到命令行参数。完全访问下，Agent 工具与用户账号同权，不应把这套存储视作对 Agent 的独立安全隔离。
 - DSH 支持独立模型设置（默认 `deepseek-flash`）和权限设置。常规审批使用原生 `workspace-write`；只有 ACP 给出可供核对的具体工具调用时才展示一次性审批。完全访问使用 DSH 的 `danger-full-access`。设置保存后重新连接生效。
@@ -139,7 +139,7 @@ open dist/BubleChat.app
 ```sh
 sh scripts/test.sh
 BUBLE_TEST_PI="$(command -v pi)" BUBLE_TEST_CODEX="$(command -v codex)" sh scripts/test.sh
-BUBLE_TEST_DSH="$HOME/.config/buble-chat/dsh-runtime/0.2.2-rc.5/node_modules/.bin/dsh" sh scripts/test.sh --filter DSHIntegrationTests
+BUBLE_TEST_DSH="$(command -v dsh)" sh scripts/test.sh --filter DSHIntegrationTests
 ```
 
 普通回归包含模拟第三适配器和 Codex JSONL 替身。设置环境变量后，另用真实 Pi 对接本地模型替身，验证 Pi → Codex 替身 → Pi 的回切和恢复；用真实 Codex 0.172.0 与临时配置验证握手、权限检查和导入，不启动模型轮次。真实 DSH 测试连接回环模型，核验完整角色与正文、原生权限、取消和推送去重。测试不需要真实凭据，不写入用户的聊天目录。测试机需有 `/usr/bin/python3`；运行 App 本身不需要 Python。
