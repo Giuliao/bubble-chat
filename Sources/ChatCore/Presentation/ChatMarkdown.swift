@@ -1,6 +1,6 @@
 import Foundation
 
-/// Native Markdown for chat; unlike desktop bubbles this preserves blocks and table cells.
+/// Native Markdown blocks and table cells for the chat and desktop renderers.
 public struct ChatMarkdown {
     public enum Kind: Equatable { case paragraph, heading(Int), code(String?), cell(table: Int, row: Int, column: Int, header: Bool) }
     public struct Block {
@@ -14,8 +14,12 @@ public struct ChatMarkdown {
     public let blocks: [Block]
 
     public init(_ source: String) {
-        guard let parsed = try? AttributedString(markdown: source), !parsed.characters.isEmpty else {
-            blocks = [.init(kind: .paragraph, text: AttributedString(source), quoteDepth: 0, listDepth: 0, marker: nil)]
+        self.init(parsed: try? AttributedString(markdown: source), fallback: source)
+    }
+
+    init(parsed: AttributedString?, fallback: String = "") {
+        guard let parsed, !parsed.characters.isEmpty else {
+            blocks = [.init(kind: .paragraph, text: AttributedString(fallback), quoteDepth: 0, listDepth: 0, marker: nil)]
             return
         }
         var output: [Block] = [], previous: Int?, seenItems = Set<Int>()

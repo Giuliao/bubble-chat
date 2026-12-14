@@ -158,7 +158,7 @@ public struct BubbleFeed {
     private var waiting: [Item] = [], knownCounts: [UUID: Int] = [:], finalized: [UUID] = []
     private struct MarkdownSnapshot {
         let source: String
-        let parsed: [String: BubbleText]
+        let parsed: [String: [BubbleText]]
     }
     private var openMarkdown: [UUID: MarkdownSnapshot] = [:]
     public init() {}
@@ -174,11 +174,11 @@ public struct BubbleFeed {
         var pieces: [(BubbleText, Bool)] = []
         if markdown {
             // Parse completed blocks only. Never put unfinished markup on the typing clock.
-            var parsed: [String: BubbleText] = [:]
+            var parsed: [String: [BubbleText]] = [:]
             for (source, done) in parts where done {
-                let value = parsed[source] ?? previous?.parsed[source] ?? BubbleText.markdown(source)
-                parsed[source] = value
-                if !value.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { pieces.append((value, true)) }
+                let values = parsed[source] ?? previous?.parsed[source] ?? BubbleText.markdown(source)
+                parsed[source] = values
+                pieces.append(contentsOf: values.map { ($0, true) })
             }
             openMarkdown[message] = final ? nil : MarkdownSnapshot(source: text, parsed: parsed)
         } else { pieces = parts.map { (BubbleText(plain: $0.0), $0.1) } }

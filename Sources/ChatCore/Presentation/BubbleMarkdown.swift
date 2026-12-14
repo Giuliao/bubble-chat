@@ -38,8 +38,8 @@ public struct BubbleText: Equatable {
         string = runs.map(\.text).joined()
     }
 
-    private static func renderTable(_ source: String) -> Self? {
-        let blocks = ChatMarkdown(source).blocks
+    private static func renderTable(_ parsed: AttributedString) -> Self? {
+        let blocks = ChatMarkdown(parsed: parsed).blocks
         guard let first = blocks.first, case let .cell(id, _, _, _) = first.kind,
               let count = first.tableColumnCount, count > 0,
               blocks.allSatisfy({ if case let .cell(table, _, _, _) = $0.kind { return table == id }; return false }) else { return nil }
@@ -75,16 +75,37 @@ public struct BubbleText: Equatable {
         return Self(runs: runs, table: Table(rows: rows, columns: count))
     }
 
-    static func markdown(_ source: String) -> Self {
+    /// A paragraph can contain a heading directly followed by a table. Split on the
+    /// already-parsed table identity, so neither missing blank lines nor literal pipes
+    /// (for example inside code) can turn the whole paragraph into raw Markdown.
+    static func markdown(_ source: String) -> [Self] {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full)
-        guard let parsed = try? AttributedString(markdown: source, options: options) else { return Self(plain: source) }
+        guard let parsed = try? AttributedString(markdown: source, options: options) else { return [Self(plain: source)] }
         if parsed.characters.isEmpty {
             // Empty code fences have no text to reveal; unsupported HTML blocks remain literal.
-            return Self(plain: source.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") ? source : "")
+            return source.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") ? [Self(plain: source)] : []
         }
-        if parsed.runs.contains(where: { run in
-            run.presentationIntent?.components.contains { if case .table = $0.kind { return true }; return false } == true
-        }), let table = renderTable(source) { return table }
+        var pieces: [Self] = []
+        var start = parsed.startIndex
+        var tableID: Int?
+        func append(until end: AttributedString.Index) {
+            guard start < end else { return }
+            let block = AttributedString(parsed[start..<end])
+            let piece = tableID.flatMap { _ in renderTable(block) } ?? renderText(block)
+            if !piece.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { pieces.append(piece) }
+        }
+        for run in parsed.runs {
+            let id = run.presentationIntent?.components.first { if case .table = $0.kind { return true }; return false }?.identity
+            if id != tableID {
+                append(until: run.range.lowerBound)
+                start = run.range.lowerBound; tableID = id
+            }
+        }
+        append(until: parsed.endIndex)
+        return pieces
+    }
+
+    private static func renderText(_ parsed: AttributedString) -> Self {
         var out: [Run] = []
         var currentBlock: Int?
         var seenListItems = Set<Int>()
@@ -111,7 +132,6 @@ public struct BubbleText: Equatable {
                 case let .listItem(ordinal): listItems.append((component.identity, ordinal))
                 case .orderedList, .unorderedList:
                     if listItems.count == 1 { ordered = component.kind == .orderedList }
-                case .table: return Self(plain: source)
                 default: break
                 }
             }
