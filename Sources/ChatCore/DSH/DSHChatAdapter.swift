@@ -231,7 +231,7 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
         let error = (value["error"] as? Object)?["message"] as? String ?? ""
         // Upstream errors may contain headers, provider payloads or old prompt content.
         let auth = error.range(of: "credential|unauthoriz|authentication|401|403", options: [.regularExpression, .caseInsensitive]) != nil
-        done(.failure(ChatFailure(auth ? "DeepSeek 认证失败。请在 Agent 连接里检查 API Key。" : "DSH 返回错误，未自动重发。")))
+        done(.failure(ChatFailure(auth ? "DeepSeek 认证失败。请检查终端 dsh 已保存的 API Key，或在「Agent 连接」使用单独的 Key。" : "DSH 返回错误，未自动重发。")))
     }
     private func update(_ params: Object) {
         guard phase == .generating, let session, params["sessionId"] as? String == session,

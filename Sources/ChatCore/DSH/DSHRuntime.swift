@@ -74,26 +74,41 @@ public enum DSHRuntime {
         let cwd = root.appendingPathComponent("dsh-workspace", isDirectory: true)
         try makePrivate(cwd)
         let hasKey = hasSavedKey(at: root)
-        let customEndpoint = !hasKey && !(environment["DEEPSEEK_BASE_URL"] ?? "").isEmpty
-        // An ambient endpoint must not read app credentials, even if a key is saved later.
+        let customEndpoint = !hasKey && ["DEEPSEEK_BASE_URL", "DEEPSEEK_SEARCH_BASE_URL"].contains { !(environment[$0] ?? "").isEmpty }
+        // Keep access to terminal credentials out of custom gateway launches.
         let credentialFile = customEndpoint ? mailbox.appendingPathComponent("ambient-credentials.json") : credentials(root)
+        var bridgeConfig: Object = ["directory": mailbox.path]
+        if !hasKey && !customEndpoint {
+            let terminalHome = environment["DSH_HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
+                ?? homeDirectory.appendingPathComponent(".dsh", isDirectory: true)
+            bridgeConfig["terminalCredentials"] = terminalHome.appendingPathComponent(".credentials.yaml").path
+            bridgeConfig["cliEntry"] = executable.resolvingSymlinksInPath().path
+        }
         // Do not share native logs across candidates. The complete canonical transcript is the recovery source.
-        let patch: [Object] = [
+        let officialOnly = hasKey || bridgeConfig["terminalCredentials"] != nil
+        var patch: [Object] = [
             ["id": "credentials", "config": ["path": credentialFile.path]],
             ["id": "session-persistence-jsonl", "config": ["root": mailbox.appendingPathComponent("native").path]],
             ["id": "session-log-deepseek", "config": ["enabled": false]],
             ["id": "session-telemetry-otel", "disabled": true],
             ["id": "compaction-basic", "config": ["auto": false]],
             ["id": "acp", "config": ["provider": "deepseek-official", "model": config.dshModel ?? defaultModel]],
-            ["insert": [["id": "buble-dsh", "name": bridge.path, "config": ["directory": mailbox.path]]]]
+            ["insert": [["id": "buble-dsh", "name": bridge.path, "config": bridgeConfig]]]
         ]
+        if officialOnly {
+            patch.append(["id": "llm-deepseek", "config": ["baseURL": "https://api.deepseek.com/anthropic"]])
+            patch.append(["id": "web-search-deepseek", "config": ["baseURL": "https://api.deepseek.com/anthropic/v1"]])
+        }
         let patchURL = mailbox.appendingPathComponent("overlay.yml")
         try JSONSerialization.data(withJSONObject: patch).write(to: patchURL, options: .withoutOverwriting)
         var env = environment.filter { !$0.key.hasPrefix("DSH_") && !$0.key.hasPrefix("NODE_") }
         env["PATH"] = path(environment)
         env["DSH_HOME"] = home(root).path
-        // Never route a key explicitly stored in the app to an inherited custom endpoint.
-        if hasKey { env["DEEPSEEK_BASE_URL"] = "https://api.deepseek.com/anthropic" }
+        // Reused and app-stored keys are for the official endpoints only, even if an app .env specifies another URL.
+        if officialOnly {
+            env["DEEPSEEK_BASE_URL"] = "https://api.deepseek.com/anthropic"
+            env["DEEPSEEK_SEARCH_BASE_URL"] = "https://api.deepseek.com/anthropic/v1"
+        }
         let p = Process(); p.executableURL = executable; p.environment = env
         p.currentDirectoryURL = cwd.resolvingSymlinksInPath()
         p.arguments = ["--profile", "acp", "--patch", patchURL.path]

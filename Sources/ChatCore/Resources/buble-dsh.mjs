@@ -1,18 +1,62 @@
 import { open, unlink } from 'node:fs/promises';
-import { watch } from 'node:fs';
+import { watch, constants } from 'node:fs';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 
 // Loaded only in Buble's dedicated DSH profile, alongside the original ACP server.
 // A private, one-slot mailbox keeps ACP's stdin owned by the upstream transport.
 export const name = 'buble-dsh';
-export const inject = ['sessions', 'agents', 'permissionPresets'];
+export const inject = ['sessions', 'agents', 'permissionPresets', 'credentials'];
 const bytesLimit = 2_000_000;
+const deepSeekRef = 'DEEPSEEK_API_KEY';
+
+// Only the API key reference is shared, not the credential store or login grants.
+// Parse with the installed DSH's own reader without mounting its writable store.
+export function terminalKeyReader(filename, cliEntry) {
+  let parser;
+  return async () => {
+    try {
+      const file = await open(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const info = await file.stat();
+        if (!info.isFile() || info.uid !== process.getuid() || info.mode & 0o077 || info.size > 262144) return undefined;
+        parser ??= import(pathToFileURL(createRequire(pathToFileURL(cliEntry)).resolve('@deepseek-ai/dsh-credentials-local')).href);
+        const { parseCredentialsDocument, renderFlatLayoutMigration } = await parser;
+        const raw = await file.readFile('utf8');
+        if (Buffer.byteLength(raw, 'utf8') > 262144) return undefined;
+        const doc = parseCredentialsDocument(renderFlatLayoutMigration?.(raw) ?? raw, filename);
+        return doc.refs.get(deepSeekRef) || undefined;
+      } finally { await file.close(); }
+    } catch { return undefined; } // Never surface parser diagnostics, which might contain a secret.
+  };
+}
+
+function useTerminalKey(ctx, config) {
+  if (!config.terminalCredentials || !config.cliEntry) return;
+  const read = terminalKeyReader(config.terminalCredentials, config.cliEntry);
+  const credentials = ctx.credentials;
+  const resolve = credentials.resolve.bind(credentials);
+  const describe = credentials.describe.bind(credentials);
+  credentials.resolve = async ref => {
+    const local = await resolve(ref);
+    if (local || ref !== deepSeekRef) return local;
+    const value = await read();
+    return value ? { value, source: 'file' } : undefined;
+  };
+  credentials.describe = async ref => {
+    const local = await describe(ref);
+    if (local.configured || ref !== deepSeekRef || !await read()) return local;
+    return { configured: true, source: 'file', writable: false };
+  };
+}
 
 function write(method, params) {
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
 }
 
 export function apply(ctx, config) {
+  useTerminalKey(ctx, config);
   const directory = config.directory;
   const mailbox = join(directory, 'request.json');
   const phase = new Map();

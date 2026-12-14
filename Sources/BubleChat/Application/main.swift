@@ -140,7 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
     @objc func settings() {
         if preferencesWindow == nil {
-            let connection = ConnectionDraft(root: session.root)
+            let connection = ConnectionDraft(chat: session)
             settingsConnection = connection
             let view = AllSettings(prefs: prefs, monitor: monitors, companion: companion, voice: voice, rssPage: { [rss] in AnyView(RSSSettings(rss: rss)) }, connection: connection, chat: session,
                                    preview: { [weak self] in self?.bubbles.preview() }, openFolder: { [weak self] in self?.openConfig() },
@@ -285,6 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard !quitting else { return .terminateLater }; quitting = true
         log.note("app stopping")
         voice.stop(); companion.stop(); monitors.stop(); rss.stop(); selectionReview.close()
+        _ = settingsConnection?.applyEdits()
         settingsConnection?.cancelCodexLogin()
         session.close { DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) } }
         return .terminateLater

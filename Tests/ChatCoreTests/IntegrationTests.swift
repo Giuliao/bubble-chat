@@ -262,7 +262,7 @@ struct IntegrationTests {
         #expect(chat.approval == nil && chat.lines.last?.text == "Pi 已读取测试文件")
         config.piPermission = .fullAccess; try config.saveConnection(at: root)
         let approvedTranscript = chat.lines
-        chat.markConnectionChanged(); chat.reloadAgent()
+        chat.applyConnectionChanges(for: ["pi"])
         try await wait("Pi 重连并应用完全访问", session: chat) { chat.phase == .ready && !chat.connectionNeedsReload }
         #expect(chat.currentSessionFile == emptyFile && chat.lines == approvedTranscript)
         #expect(chat.send("pi-tool-approval-demo"))

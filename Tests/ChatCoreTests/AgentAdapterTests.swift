@@ -72,6 +72,33 @@ import Testing
         chat.close {}
     }
 
+    @Test func connectionChangesWaitForCurrentTurnAndReloadOnlyOnce() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        _ = try Configuration.prepare(at: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = Fixture(), second = Fixture()
+        var opens = 0
+        let registry = AgentRegistry(backends: [.init(id: "main", name: "Main") { _, _ in
+            opens += 1
+            return opens == 1 ? first : second
+        }], defaultID: "main")
+        let chat = ChatSession(root: root, registry: registry)
+        defer { chat.close {} }
+        chat.connect(); try await wait { first.pending != nil }; first.accept()
+        let session = chat.currentSessionFile
+        #expect(chat.send("保留这一轮"))
+        chat.applyConnectionChanges(for: ["main"])
+        chat.applyConnectionChanges(for: ["main"])
+        await Task.yield()
+        #expect(opens == 1 && chat.phase == .generating && chat.connectionNeedsReload)
+        first.phase = .ready
+        try await wait { second.pending != nil }
+        #expect(second.imported.map(\.text) == ["保留这一轮", "模拟回复"])
+        second.accept()
+        #expect(opens == 2 && chat.phase == .ready && !chat.connectionNeedsReload)
+        #expect(chat.currentSessionFile == session)
+    }
+
     @Test func codexProtocolImportsFullContextAndRecoversWithoutBubbles() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         var config = try Configuration.prepare(at: root)
@@ -128,9 +155,9 @@ import Testing
         #expect(chat.agentID == "codex" && chat.lines == original)
         config = try Configuration.prepare(at: root)
         config.codexPermission = .fullAccess; try config.saveConnection(at: root)
-        chat.markConnectionChanged()
+        chat.applyConnectionChanges(for: ["codex"])
         #expect(!chat.send("permission mode not applied"))
-        chat.reloadAgent(); try await wait { chat.phase != .connecting }
+        try await wait { chat.phase == .ready && !chat.connectionNeedsReload }
         #expect(chat.phase == .ready && !chat.connectionNeedsReload, Comment(rawValue: chat.notice ?? ""))
         #expect(chat.currentSessionFile == file && chat.lines == original)
         var closed = false; chat.close { closed = true }; try await wait { closed }
@@ -164,8 +191,8 @@ import Testing
         #expect(chat.lines.last?.text == "已允许" && chat.approval == nil)
         let transcript = chat.lines
         config.codexPermission = .fullAccess; try config.saveConnection(at: root)
-        chat.markConnectionChanged(); chat.reloadAgent()
-        try await wait { chat.phase == .ready }
+        chat.applyConnectionChanges(for: ["codex"])
+        try await wait { chat.phase == .ready && !chat.connectionNeedsReload }
         #expect(chat.currentSessionFile == file && chat.lines == transcript)
         #expect(chat.send("approval-demo"))
         try await wait { chat.phase == .ready }

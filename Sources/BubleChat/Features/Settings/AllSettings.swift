@@ -3,41 +3,47 @@ import AppKit
 import ChatCore
 
 @MainActor final class ConnectionDraft: ObservableObject {
-    @Published var path = ""
-    @Published var model = ""
-    @Published var profile = ""
-    @Published var extensions = false
-    @Published var codexPath = ""
-    @Published var codexHome = ""
-    @Published var codexModel = ""
-    @Published var dshPath = ""
-    @Published var dshModel = ""
-    @Published var dshPermission: AgentPermission = .approval
+    @Published var path = "" { didSet { editingChanged() } }
+    @Published var model = "" { didSet { editingChanged() } }
+    @Published var profile = "" { didSet { editingChanged() } }
+    @Published var extensions = false { didSet { editingChanged(immediate: true) } }
+    @Published var codexPath = "" { didSet { editingChanged() } }
+    @Published var codexHome = "" { didSet { editingChanged() } }
+    @Published var codexModel = "" { didSet { editingChanged() } }
+    @Published var dshPath = "" { didSet { editingChanged() } }
+    @Published var dshModel = "" { didSet { editingChanged() } }
+    @Published var dshPermission: AgentPermission = .approval { didSet { editingChanged(immediate: true) } }
     @Published var dshKeyInput = ""
     @Published private(set) var dshKeySaved = false
     @Published private(set) var dshMessage = ""
     @Published private(set) var dshError = false
-    @Published var piPermission: AgentPermission = .approval
-    @Published var codexPermission: AgentPermission = .approval
+    @Published var piPermission: AgentPermission = .approval { didSet { editingChanged(immediate: true) } }
+    @Published var codexPermission: AgentPermission = .approval { didSet { editingChanged(immediate: true) } }
     @Published private(set) var message = ""
     @Published private(set) var isError = false
     enum CodexLoginState: Equatable {
         case idle, checking, authorizing, authorized, unavailable, failed(String)
         var busy: Bool { self == .checking || self == .authorizing }
     }
-    @Published private(set) var codexLogin: CodexLoginState = .idle
+    @Published private(set) var codexLogin: CodexLoginState = .idle {
+        didSet { if oldValue.busy && !codexLogin.busy && canSave { editingChanged() } }
+    }
     private let loginProcess = CodexLoginProcess()
     private var saved: Configuration?
     private let root: URL
-    init(root: URL) {
-        self.root = root
+    private weak var chat: ChatSession?
+    private var pendingSave: Task<Void, Never>?
+    init(chat: ChatSession) {
+        self.chat = chat
+        self.root = chat.root
         do {
-            let c = try Configuration.prepare(at: root); saved = c
+            let c = try Configuration.prepare(at: root)
             path = c.piPath ?? ""; model = c.model ?? ""; profile = c.piAgentDir ?? ""; extensions = c.loadPiExtensions == true
             codexPath = c.codexPath ?? ""; codexHome = c.codexHome ?? ""; codexModel = c.codexModel ?? ""
             piPermission = c.piPermission ?? .approval; codexPermission = c.codexPermission ?? .approval
             dshPath = c.dshPath ?? ""; dshModel = c.dshModel ?? ""; dshPermission = c.dshPermission ?? .approval
             dshKeySaved = DSHRuntime.hasSavedKey(at: root)
+            saved = c
         }
         catch { message = error.localizedDescription; isError = true }
     }
@@ -54,31 +60,47 @@ import ChatCore
         return c
     }
     var canSave: Bool { saved != nil && edited != saved }
-    func save(activeAgent: String) -> Bool {
+    private func editingChanged(immediate: Bool = false) {
+        pendingSave?.cancel()
+        if immediate { _ = applyEdits(); return }
+        pendingSave = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled else { return }
+            _ = self?.applyEdits()
+        }
+    }
+
+    @discardableResult func applyEdits() -> Bool {
+        pendingSave?.cancel(); pendingSave = nil
         guard !codexLogin.busy, let c = edited, let saved else { return false }
+        guard c != saved else { if isError { message = ""; isError = false }; return true }
         do {
-            for (backend, path) in [("Pi", c.piPath), ("Codex", c.codexPath), ("DSH", c.dshPath)] {
-                guard let p = path else { continue }
+            for (backend, path, previous) in [("Pi", c.piPath, saved.piPath), ("Codex", c.codexPath, saved.codexPath), ("DSH", c.dshPath, saved.dshPath)] {
+                guard let p = path, p != previous else { continue }
                 let s = (p as NSString).expandingTildeInPath; var dir: ObjCBool = false
                 guard s.hasPrefix("/"), FileManager.default.fileExists(atPath: s, isDirectory: &dir), !dir.boolValue, FileManager.default.isExecutableFile(atPath: s) else { throw ChatFailure("\(backend) 路径需指向可执行文件。") }
             }
-            for (backend, path) in [("Pi", c.piAgentDir), ("Codex", c.codexHome)] {
-                guard let p = path else { continue }
+            for (backend, path, previous) in [("Pi", c.piAgentDir, saved.piAgentDir), ("Codex", c.codexHome, saved.codexHome)] {
+                guard let p = path, p != previous else { continue }
                 var dir: ObjCBool = false; let s = (p as NSString).expandingTildeInPath
                 guard s.hasPrefix("/"), FileManager.default.fileExists(atPath: s, isDirectory: &dir), dir.boolValue else { throw ChatFailure("\(backend) 配置目录不存在，请检查路径。") }
             }
             let loginChanged = saved.codexPath != c.codexPath || saved.codexHome != c.codexHome
-            let reconnect: Bool
-            switch activeAgent {
-            case "codex": reconnect = loginChanged || saved.codexModel != c.codexModel || saved.codexPermission != c.codexPermission
-            case "dsh": reconnect = saved.dshPath != c.dshPath || saved.dshModel != c.dshModel || saved.dshPermission != c.dshPermission
-            default: reconnect = saved.piPath != c.piPath || saved.piAgentDir != c.piAgentDir || saved.model != c.model ||
-                saved.piPermission != c.piPermission || saved.loadPiExtensions != c.loadPiExtensions
+            var changed = Set<String>()
+            if loginChanged || saved.codexModel != c.codexModel || saved.codexPermission != c.codexPermission { changed.insert("codex") }
+            if saved.dshPath != c.dshPath || saved.dshModel != c.dshModel || saved.dshPermission != c.dshPermission { changed.insert("dsh") }
+            if saved.piPath != c.piPath || saved.piAgentDir != c.piAgentDir || saved.model != c.model ||
+                saved.piPermission != c.piPermission || saved.loadPiExtensions != c.loadPiExtensions { changed.insert("pi") }
+            try c.saveConnection(at: root); self.saved = c; isError = false; message = ""
+            if loginChanged {
+                codexLogin = .idle
+                if usesDedicatedCodex {
+                    changed.remove("codex")
+                    refreshCodexLogin(reloadOnSuccess: true)
+                }
             }
-            try c.saveConnection(at: root); self.saved = c; isError = false
-            message = reconnect ? "连接设置已保存，重新连接后生效。" : "连接设置已保存。"
-            if loginChanged { codexLogin = .idle; refreshCodexLogin() }
-            return reconnect
+            chat?.applyConnectionChanges(for: changed)
+            return true
         } catch { isError = true; message = error.localizedDescription; return false }
     }
 
@@ -87,7 +109,8 @@ import ChatCore
             if remove { try DSHRuntime.removeKey(at: root) }
             else { try DSHRuntime.saveKey(dshKeyInput, at: root) }
             dshKeyInput = ""; dshKeySaved = !remove; dshError = false
-            dshMessage = remove ? "已移除应用专用 API Key。" : "API Key 已保存，尚未验证认证。"
+            dshMessage = remove ? "已改用终端凭据。" : "已选择应用专用 Key，尚未验证认证。"
+            chat?.applyConnectionChanges(for: ["dsh"])
             return true
         } catch { dshError = true; dshMessage = error.localizedDescription; return false }
     }
@@ -107,14 +130,16 @@ import ChatCore
         } catch { codexLogin = .failed(error.localizedDescription) }
     }
 
-    func refreshCodexLogin(offerLogin: Bool = false) {
+    func refreshCodexLogin(offerLogin: Bool = false, reloadOnSuccess: Bool = false) {
         guard usesDedicatedCodex, !codexLogin.busy else { return }
         codexLogin = .checking
         do {
             try loginProcess.start(.status, at: root) { [weak self] result in
                 guard let self else { return }
                 switch result {
-                case .exited(0): self.codexLogin = .authorized
+                case .exited(0):
+                    self.codexLogin = .authorized
+                    if reloadOnSuccess { self.chat?.applyConnectionChanges(for: ["codex"]) }
                 case .exited(1):
                     self.codexLogin = .unavailable
                     if offerLogin { self.authorizeCodex() }
@@ -133,7 +158,7 @@ import ChatCore
             try loginProcess.start(.login, at: root) { [weak self] result in
                 guard let self else { return }
                 switch result {
-                case .exited(0): self.codexLogin = .idle; self.refreshCodexLogin()
+                case .exited(0): self.codexLogin = .idle; self.refreshCodexLogin(reloadOnSuccess: true)
                 case .cancelled: self.codexLogin = .unavailable
                 case .timedOut: self.codexLogin = .failed("网页登录超时，可以重新发起。")
                 default: self.codexLogin = .failed("网页登录未完成。请确认浏览器和网络可用，再重试。")
@@ -312,31 +337,29 @@ struct AllSettings: View {
                 Text("当前：\(chat.agentName) · 仅同步打开的会话").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button(selected == chat.agentID ? "重新连接" : "切换后端") {
+                    guard !connection.canSave || connection.applyEdits() else { return }
                     if selected == chat.agentID { chat.reloadAgent() }
                     else { _ = chat.switchAgent(selected) }
                 }
                 .disabled((selected == chat.agentID && !chat.connectionNeedsReload && chat.phase != .offline) ||
-                          !(chat.canChangeSession || chat.phase == .offline) || needsCodexLogin || connection.canSave)
+                          !(chat.canChangeSession || chat.phase == .offline) || needsCodexLogin || (connection.canSave && connection.codexLogin.busy))
             }
             if needsCodexLogin && selected != chat.agentID {
                 Text("完成下方 Codex 登录后即可切换，当前会话会保留。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if chat.phase == .connecting { ProgressView("正在连接并同步当前对话…").controlSize(.small) }
+            else if chat.connectionNeedsReload && (chat.phase == .generating || chat.phase == .stopping || chat.managingDelivery) {
+                Text("设置已保存，当前操作结束后自动应用。").font(.caption).foregroundStyle(.secondary)
+            }
+            if connection.isError { Text(connection.message).font(.caption).foregroundStyle(.orange) }
             if let notice = chat.notice { Text(notice).font(.caption).foregroundStyle(.orange) }
         }
         if selected == "dsh" { dshSection; piSection; codexSection }
         else if selected == "codex" { codexSection; piSection; dshSection }
         else { piSection; codexSection; dshSection }
-        HStack {
-            Text(connection.message.isEmpty ? "留空沿用默认值；保存后下次连接生效。" : connection.message)
-                .font(.caption).foregroundColor(connection.isError ? .orange : .secondary)
-            Spacer()
-            Button("保存连接设置") {
-                if connection.save(activeAgent: chat.agentID) { chat.markConnectionChanged() }
-            }
-            .disabled(!connection.canSave || connection.codexLogin.busy || chat.phase == .connecting)
-        }
+        Text(connection.message.isEmpty ? "连接设置自动保存，当前后端会在空闲时重新连接。" : connection.message)
+            .font(.caption).foregroundColor(connection.isError ? .orange : .secondary)
         }
     }
 
@@ -370,14 +393,16 @@ struct AllSettings: View {
         SettingsCard("DeepSeek Harness", symbol: "terminal") {
             Text("使用系统上已安装的 dsh，不在应用内安装或更新。连接时会检查兼容性，不兼容则保留当前后端。")
                 .font(.caption).foregroundStyle(.secondary)
-            HStack {
-                SecureField(connection.dshKeySaved ? "已保存 API Key，输入可替换" : "DeepSeek API Key", text: $connection.dshKeyInput)
-                Button("保存 Key") { if connection.updateDSHKey(), chat.agentID == "dsh" { chat.markConnectionChanged() } }
-                    .disabled(connection.dshKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || chat.phase == .connecting)
-                if connection.dshKeySaved {
-                    Button("移除 Key") { if connection.updateDSHKey(remove: true), chat.agentID == "dsh" { chat.markConnectionChanged() } }
-                        .disabled(chat.phase == .connecting)
-                }
+            Text(connection.dshKeySaved ? "当前使用应用专用 API Key。移除后可沿用终端 dsh 的 Key。" : "默认沿用终端 dsh 已保存的 DeepSeek API Key，无需重新输入。")
+                .font(.caption).foregroundStyle(.secondary)
+            DisclosureGroup("使用单独的 API Key（可选）") {
+                HStack {
+                    SecureField(connection.dshKeySaved ? "已保存应用专用 Key" : "DeepSeek API Key", text: $connection.dshKeyInput)
+                        .onSubmit { _ = connection.updateDSHKey() }
+                    Button("使用此 Key") { _ = connection.updateDSHKey() }
+                        .disabled(connection.dshKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if connection.dshKeySaved { Button("改用终端凭据") { _ = connection.updateDSHKey(remove: true) } }
+                }.padding(.top, 4)
             }
             if !connection.dshMessage.isEmpty {
                 Text(connection.dshMessage).font(.caption).foregroundColor(connection.dshError ? .orange : .secondary)
@@ -417,7 +442,7 @@ struct AllSettings: View {
                 }
             }
             if connection.hasUnsavedCodexPath || connection.hasUnsavedCodexHome {
-                Text("登录和切换使用已保存的设置。修改可执行文件或自定义目录后，请先保存。")
+                Text("可执行文件和配置目录校验通过后，登录入口会使用新设置。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             DisclosureGroup("高级设置") {

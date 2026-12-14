@@ -28,10 +28,31 @@ public final class ChatSession: ChatAdapterState {
     private var persistenceFailure: String?
     @Published public private(set) var connectionNeedsReload = false
 
-    public func markConnectionChanged() { connectionNeedsReload = true }
+    private var openingAgentID: String?
+    private var pendingReloads = Set<String>()
+    private var reloadScheduled = false
+
+    public func applyConnectionChanges(for agents: Set<String>) {
+        pendingReloads.formUnion(agents.filter { $0 == agentID || $0 == openingAgentID })
+        if agents.contains(agentID) { connectionNeedsReload = true }
+        schedulePendingReload()
+    }
+
+    private func schedulePendingReload() {
+        guard pendingReloads.contains(agentID), !reloadScheduled, !ending else { return }
+        reloadScheduled = true
+        // Adapter publishers emit before assigning. Wait for phase/delivery state and transcript to settle.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.reloadScheduled = false
+            guard self.pendingReloads.contains(self.agentID) else { return }
+            self.reloadAgent()
+        }
+    }
 
     public func reloadAgent() {
         guard !ending, candidate == nil, persistenceFailure == nil, canChangeSession || phase == .offline else { return }
+        pendingReloads.remove(agentID) // A failed automatic attempt must not loop.
         connectionNeedsReload = true
         if let file = currentSessionFile { select(agentID, file: file) }
         else { connect() }
@@ -81,6 +102,7 @@ public final class ChatSession: ChatAdapterState {
             let transcript = try archive.canonicalTranscript(for: file)
             let adapter = try registrar.make(root, environment)
             attempt = UUID(); let token = attempt
+            openingAgentID = id; pendingReloads.remove(id)
             candidate = adapter; phase = .connecting; notice = nil
             try adapter.open(file)
             DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self, weak adapter] in
@@ -104,10 +126,11 @@ public final class ChatSession: ChatAdapterState {
                             if id != self.agentID {
                                 try JSONEncoder().encode(id).write(to: self.root.appendingPathComponent("agent-selection.json"), options: .atomic)
                             }
-                            self.candidate = nil; self.links.removeAll(); self.active = adapter
-                            self.agentID = id; self.currentSessionFile = file; self.connectionNeedsReload = false
+                            self.candidate = nil; self.openingAgentID = nil; self.links.removeAll(); self.active = adapter
+                            self.pendingReloads = self.pendingReloads.intersection([id])
+                            self.agentID = id; self.currentSessionFile = file; self.connectionNeedsReload = self.pendingReloads.contains(id)
                             self.stored = synchronized; adapter.state.lines = synchronized; self.lines = synchronized
-                            self.attach(adapter); previous?.close { _ = previous }
+                            self.attach(adapter); previous?.close { _ = previous }; self.schedulePendingReload()
                         } catch { self.reject(error.localizedDescription, previous: previous) }
                     }
                     if let contextual = adapter as? any ChatContextAdapter { contextual.reconcile(transcript, completion: finish) }
@@ -120,9 +143,11 @@ public final class ChatSession: ChatAdapterState {
 
     private func reject(_ reason: String, previous: (any ChatAdapter)?) {
         handshake?.cancel(); handshake = nil
-        let failed = candidate; candidate = nil; failed?.close { _ = failed }
+        let failed = candidate; candidate = nil; openingAgentID = nil; failed?.close { _ = failed }
+        pendingReloads = pendingReloads.intersection([agentID])
         phase = previous?.state.phase ?? .offline
         notice = reason
+        schedulePendingReload()
     }
 
     private func attach(_ adapter: any ChatAdapter) {
@@ -133,12 +158,16 @@ public final class ChatSession: ChatAdapterState {
                 self.persist(state.lines.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
             }
             self.phase = phase
+            self.schedulePendingReload()
         }.store(in: &links)
         state.$lines.sink { [weak self] in self?.lines = $0 }.store(in: &links)
         state.$notice.sink { [weak self] in if self?.persistenceFailure == nil { self?.notice = $0 } }.store(in: &links)
         state.$progress.sink { [weak self] in self?.progress = $0 }.store(in: &links)
         state.$streamingReplyID.sink { [weak self] in self?.streamingReplyID = $0 }.store(in: &links)
-        state.$managingDelivery.sink { [weak self] in self?.managingDelivery = $0 }.store(in: &links)
+        state.$managingDelivery.sink { [weak self] busy in
+            self?.managingDelivery = busy
+            if !busy { self?.schedulePendingReload() }
+        }.store(in: &links)
         state.$approval.sink { [weak self] in self?.approval = $0 }.store(in: &links)
         state.liveOutput.sink { [weak self] in self?.liveOutput.send($0) }.store(in: &links)
         state.desktopStatus.sink { [weak self] in self?.desktopStatus.send($0) }.store(in: &links)

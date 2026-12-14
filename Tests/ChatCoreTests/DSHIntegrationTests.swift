@@ -75,6 +75,44 @@ import Testing
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["BUBLE_TEST_DSH"] != nil))
+    func readsOnlyExistingTerminalAPIKeyWithoutWritingStore() throws {
+        let fm = FileManager.default
+        let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try DSHRuntime.makePrivate(temp)
+        defer { try? fm.removeItem(at: temp) }
+        let entry = try #require(ProcessInfo.processInfo.environment["BUBLE_TEST_DSH"].map { URL(fileURLWithPath: $0).resolvingSymlinksInPath() })
+        let store = temp.appendingPathComponent(".credentials.yaml")
+        let fixture = Data("version: 1\nrefs:\n  DEEPSEEK_API_KEY: fake-terminal-key\n  OTHER_KEY: never-shared\n".utf8)
+        #expect(fm.createFile(atPath: store.path, contents: fixture, attributes: [.posixPermissions: 0o600]))
+        let bridge = Bundle.module.url(forResource: "buble-dsh", withExtension: "mjs")
+        let script = """
+        import { chmod } from 'node:fs/promises';
+        import { pathToFileURL } from 'node:url';
+        const [bridge, store, cli, directory] = process.argv.slice(1);
+        const { apply } = await import(pathToFileURL(bridge));
+        let cleanup, appKey;
+        const credentials = { resolve: async () => appKey, describe: async () => ({ configured: !!appKey }) };
+        apply({ credentials, on() {}, effect(fn) { cleanup = fn(); } }, { directory, terminalCredentials: store, cliEntry: cli });
+        try {
+          if ((await credentials.resolve('DEEPSEEK_API_KEY'))?.value !== 'fake-terminal-key') process.exitCode = 1;
+          if (await credentials.resolve('OTHER_KEY') !== undefined) process.exitCode = 2;
+          if ((await credentials.describe('DEEPSEEK_API_KEY')).writable !== false) process.exitCode = 3;
+          appKey = { value: 'explicit-override' };
+          if ((await credentials.resolve('DEEPSEEK_API_KEY'))?.value !== 'explicit-override') process.exitCode = 4;
+          appKey = undefined;
+          await chmod(store, 0o644);
+          if (await credentials.resolve('DEEPSEEK_API_KEY') !== undefined) process.exitCode = 5;
+        } finally { cleanup(); }
+        """
+        let process = Process(); process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["node", "--input-type=module", "-e", script, try #require(bridge).path, store.path, entry.path, temp.path]
+        process.environment = ["PATH": DSHRuntime.path(ProcessInfo.processInfo.environment)]
+        try process.run(); process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+        #expect(try Data(contentsOf: store) == fixture)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BUBLE_TEST_DSH"] != nil))
     func switchReadModelContextDeliverCancelAndReopen() async throws {
         let fm = FileManager.default
         let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString), root = temp.appendingPathComponent("app")
