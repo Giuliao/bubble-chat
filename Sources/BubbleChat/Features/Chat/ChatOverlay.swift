@@ -56,6 +56,7 @@ private struct ResizeGrip: NSViewRepresentable {
 
 final class Composer: ObservableObject {
     @Published var text = ""
+    @Published var inputFocused = false
     @Published var showingActivity = false
     @Published var showingRSS = false
     @Published var replyingTo: ActivityMessage?
@@ -308,7 +309,7 @@ struct ChatOverlay: View {
                 }.padding(.horizontal, 16).padding(.top, 4)
             }
             HStack(spacing: 10) {
-                ComposerField(text: $composer.text,
+                ComposerField(text: $composer.text, focused: $composer.inputFocused,
                               placeholder: composer.replyingTo == nil ? chat.messagePlaceholder : "接着聊…", submit: send)
                     .frame(maxWidth: .infinity)
                 switch chat.phase {
@@ -320,7 +321,14 @@ struct ChatOverlay: View {
                     Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }.disabled(!canSend).foregroundColor(canSend ? accent : .secondary).help("发送").accessibilityLabel("发送")
                 }
             }.buttonStyle(.plain).padding(.horizontal, 12).frame(height: 42)
-            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12)).padding(10)
+            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(accent.opacity(composer.inputFocused ? 0.48 : 0), lineWidth: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .padding(10)
             .onChange(of: chat.turnReasoning.isEmpty) { if $0 { composer.showReasoning = false } }
     }
 

@@ -5,6 +5,19 @@ import Testing
 @testable import BubbleDesktop
 
 struct WindowAndHistoryTests {
+    @MainActor @Test func composerUsesContainerFocusWithoutDisablingTextSelection() {
+        let field = ComposerField.makeField(text: "草稿")
+        let editor = NSTextView(frame: .zero)
+        let other = NSTextView(frame: .zero)
+        #expect(field.focusRingType == .none)
+        #expect(field.cell?.focusRingType == NSFocusRingType.none)
+        #expect(field.isEditable && field.isSelectable)
+        #expect(ComposerField.Field.ownsFocus(inKeyWindow: true, responder: field, field: field, editor: nil))
+        #expect(ComposerField.Field.ownsFocus(inKeyWindow: true, responder: editor, field: field, editor: editor))
+        #expect(!ComposerField.Field.ownsFocus(inKeyWindow: false, responder: editor, field: field, editor: editor))
+        #expect(!ComposerField.Field.ownsFocus(inKeyWindow: true, responder: other, field: field, editor: editor))
+    }
+
     @MainActor @Test func draftUpdatesKeepTheNativeSelection() {
         final class EditingField: NSTextField {
             let editor = NSTextView(frame: .zero)
