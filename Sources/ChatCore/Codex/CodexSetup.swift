@@ -119,7 +119,7 @@ public enum CodexSetup {
 }
 
 /// The CLI opens the browser and owns the OAuth callback and token storage.
-/// Buble never receives login URLs, codes, stdout/stderr, tokens or chat history here.
+/// Bubble never receives login URLs, codes, stdout/stderr, tokens or chat history here.
 @MainActor public final class CodexLoginProcess {
     public enum Command { case status, login }
     public enum Outcome: Equatable { case exited(Int32), timedOut, cancelled, interrupted }
@@ -136,7 +136,7 @@ public enum CodexSetup {
         guard active == nil else { throw ChatFailure("已有 Codex 登录操作在进行。") }
         var config = try Configuration.prepare(at: root)
         guard CodexSetup.usesManagedProfile(config.codexHome, at: root) else {
-            throw ChatFailure("请先启用 Buble Chat 专用配置，再从这里登录。")
+            throw ChatFailure("请先启用 Bubble Chat 专用配置，再从这里登录。")
         }
         try CodexSetup.validate(at: root)
         config.codexHome = CodexSetup.directory(at: root).path

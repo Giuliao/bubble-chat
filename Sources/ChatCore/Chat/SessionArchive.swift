@@ -74,7 +74,7 @@ public struct SessionArchive: Sendable {
         return data.split(separator: 10).contains { line in
             guard line.range(of: token) != nil,
                   let entry = try? JSONSerialization.jsonObject(with: Data(line)) as? Object,
-                  entry["type"] as? String == "custom_message", entry["customType"] as? String == "buble-delivery",
+                  entry["type"] as? String == "custom_message", entry["customType"] as? String == "bubble-delivery",
                   let details = entry["details"] as? Object else { return false }
             return details["id"] as? String == id.uuidString && details["source"] as? String == source.rawValue
         }

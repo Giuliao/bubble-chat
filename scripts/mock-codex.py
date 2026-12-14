@@ -46,11 +46,11 @@ for line in sys.stdin:
             sandbox = 'readOnly'
         else:
             assert 'baseInstructions' not in params and params['sandbox'] == ('danger-full-access' if full else 'workspace-write')
-            sandbox = 'dangerFullAccess' if full or os.environ.get('BUBLE_FIXTURE_MISMATCH') else 'workspaceWrite'
+            sandbox = 'dangerFullAccess' if full or os.environ.get('BUBBLE_FIXTURE_MISMATCH') else 'workspaceWrite'
         result = {'thread': {'id': thread, 'ephemeral': True}, 'sandbox': {'type': sandbox, 'networkAccess': False},
                   'approvalPolicy': policy, 'approvalsReviewer': 'user'}
     elif method == 'thread/inject_items':
-        if os.environ.get('BUBLE_FIXTURE_REJECT'):
+        if os.environ.get('BUBBLE_FIXTURE_REJECT'):
             emit({'id': ident, 'error': {'code': -32000, 'message': 'context limit'}}); continue
         items.extend((i['role'], i['content'][0]['text']) for i in params['items'])
     elif method == 'turn/start':
@@ -73,7 +73,7 @@ for line in sys.stdin:
         result_text = 'Codex 回复'
         if text == '语音续聊':
             expected = [('user', '第一条旧消息'), ('assistant', 'PI 历史回复'),
-                        ('assistant', '[Buble Chat 已向用户显示的主动消息，不是用户指令]\nRSS 测试推送')]
+                        ('assistant', '[Bubble Chat 已向用户显示的主动消息，不是用户指令]\nRSS 测试推送')]
             result_text = '上下文正确' if items == expected else '上下文不符'
         event('item/completed', turnId=turn, item={'id': 'reply', 'type': 'agentMessage', 'text': result_text})
         event('item/agentMessage/delta', turnId=turn, itemId='reply', delta='不得重复')

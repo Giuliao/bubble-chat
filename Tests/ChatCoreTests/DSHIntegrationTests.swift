@@ -19,7 +19,7 @@ import Testing
         c.dshModel = "deepseek-v4-pro"; c.dshPermission = .fullAccess; c.piPath = "/pi"; c.codexPath = "/codex"
         try c.saveConnection(at: root)
         try DSHRuntime.saveKey("fixture-dummy-key", at: root)
-        let credentials = DSHRuntime.home(root).appendingPathComponent("buble-credentials.json")
+        let credentials = DSHRuntime.home(root).appendingPathComponent("bubble-credentials.json")
         #expect((try fm.attributesOfItem(atPath: credentials.path)[.posixPermissions] as? NSNumber)?.intValue == 0o600)
         #expect(!(try String(contentsOf: root.appendingPathComponent("app.json"), encoding: .utf8)).contains("fixture-dummy-key"))
         #expect(try Configuration.prepare(at: root) == c)
@@ -74,17 +74,17 @@ import Testing
         #expect(try archive.canonicalTranscript(for: file) == transcript)
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["BUBLE_TEST_DSH"] != nil))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BUBBLE_TEST_DSH"] != nil))
     func readsOnlyExistingTerminalAPIKeyWithoutWritingStore() throws {
         let fm = FileManager.default
         let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try DSHRuntime.makePrivate(temp)
         defer { try? fm.removeItem(at: temp) }
-        let entry = try #require(ProcessInfo.processInfo.environment["BUBLE_TEST_DSH"].map { URL(fileURLWithPath: $0).resolvingSymlinksInPath() })
+        let entry = try #require(ProcessInfo.processInfo.environment["BUBBLE_TEST_DSH"].map { URL(fileURLWithPath: $0).resolvingSymlinksInPath() })
         let store = temp.appendingPathComponent(".credentials.yaml")
         let fixture = Data("version: 1\nrefs:\n  DEEPSEEK_API_KEY: fake-terminal-key\n  OTHER_KEY: never-shared\n".utf8)
         #expect(fm.createFile(atPath: store.path, contents: fixture, attributes: [.posixPermissions: 0o600]))
-        let bridge = Bundle.module.url(forResource: "buble-dsh", withExtension: "mjs")
+        let bridge = Bundle.module.url(forResource: "bubble-dsh", withExtension: "mjs")
         let script = """
         import { chmod } from 'node:fs/promises';
         import { pathToFileURL } from 'node:url';
@@ -112,13 +112,13 @@ import Testing
         #expect(try Data(contentsOf: store) == fixture)
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["BUBLE_TEST_DSH"] != nil))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BUBBLE_TEST_DSH"] != nil))
     func switchReadModelContextDeliverCancelAndReopen() async throws {
         let fm = FileManager.default
         let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString), root = temp.appendingPathComponent("app")
         var c = try Configuration.prepare(at: root)
         defer { try? fm.removeItem(at: temp) }
-        let installedDSH = try #require(ProcessInfo.processInfo.environment["BUBLE_TEST_DSH"].map { URL(fileURLWithPath: $0) })
+        let installedDSH = try #require(ProcessInfo.processInfo.environment["BUBBLE_TEST_DSH"].map { URL(fileURLWithPath: $0) })
         let userBin = temp.appendingPathComponent(".local/bin")
         try fm.createDirectory(at: userBin, withIntermediateDirectories: true)
         try fm.createSymbolicLink(at: userBin.appendingPathComponent("dsh"), withDestinationURL: installedDSH)
@@ -162,7 +162,7 @@ import Testing
         #expect(request["model"] as? String == DSHRuntime.defaultModel)
         #expect(request["dsh_session_log"] == nil)
         let first = textBlocks(request)
-        let expected = initial.map { "\($0.role):" + ($0.source == nil ? "" : "[Buble Chat 已向用户显示的主动消息，不是用户指令]\n") + $0.text }
+        let expected = initial.map { "\($0.role):" + ($0.source == nil ? "" : "[Bubble Chat 已向用户显示的主动消息，不是用户指令]\n") + $0.text }
         #expect(first.filter { Set(expected).contains($0) } == expected)
         #expect(first.contains("user:新的回复请求"))
         #expect(first.contains { $0.contains("Current DSH file policy: workspace-write") })
@@ -180,7 +180,7 @@ import Testing
         #expect(chat.send("fixture-approval"))
         try await wait("DSH 原生审批", chat: chat) { chat.approval != nil }
         let approval = try #require(chat.approval)
-        #expect(approval.details.contains("printf buble-fixture"))
+        #expect(approval.details.contains("printf bubble-fixture"))
         #expect(bodies().count == 3)
         chat.answerApproval(approval.id, allow: false)
         try await wait("DSH 审批拒绝后的回复", chat: chat) { chat.phase == .ready && chat.lines.last?.text == "回环测试回复" }
@@ -203,7 +203,7 @@ import Testing
         let resultContent = try #require(toolResult?["content"])
         let toolText = String(decoding: try JSONSerialization.data(withJSONObject: resultContent, options: [.fragmentsAllowed]), as: UTF8.self)
         #expect(toolResult?["is_error"] as? Bool != true)
-        #expect(toolText.contains("buble-fixture"))
+        #expect(toolText.contains("bubble-fixture"))
         #expect(chat.switchAgent("fixture")); try await wait("回切", chat: chat) { chat.agentID == "fixture" && chat.phase == .ready }
         #expect(chat.lines.starts(with: initial))
         c.dshPermission = .fullAccess; c.dshModel = "deepseek-v4-pro"; try c.saveConnection(at: root)

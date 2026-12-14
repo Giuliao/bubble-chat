@@ -17,7 +17,7 @@ import AppKit
             if drawShine { strokeShine(at: .zero, width: 1.25, color: .black) }
             return true
         }
-        image.isTemplate = true; image.accessibilityDescription = "Buble Chat"
+        image.isTemplate = true; image.accessibilityDescription = "Bubble Chat"
         return image
     }
 

@@ -4,7 +4,7 @@ import Foundation
 public final class DiagnosticLog {
     public let file: URL
     private let previous: URL, limit: Int
-    private let queue = DispatchQueue(label: "buble.diagnostics", qos: .utility)
+    private let queue = DispatchQueue(label: "bubble.diagnostics", qos: .utility)
     private let clock = ISO8601DateFormatter()
     private var failed = false
     public init(root: URL, limit: Int = 256 * 1024) {

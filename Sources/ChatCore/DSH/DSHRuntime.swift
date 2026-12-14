@@ -4,10 +4,10 @@ public enum DSHRuntime {
     public static let defaultModel = "deepseek-flash"
     private static let modes: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
     static func home(_ root: URL) -> URL { root.appendingPathComponent("dsh-profile", isDirectory: true) }
-    private static func credentials(_ root: URL) -> URL { home(root).appendingPathComponent("buble-credentials.json") }
+    private static func credentials(_ root: URL) -> URL { home(root).appendingPathComponent("bubble-credentials.json") }
     public static func hasSavedKey(at root: URL) -> Bool { FileManager.default.fileExists(atPath: credentials(root).path) }
 
-    /// This document belongs to Buble only. JSON is a subset of the DSH credential store's YAML format.
+    /// This document belongs to Bubble only. JSON is a subset of the DSH credential store's YAML format.
     public static func saveKey(_ key: String, at root: URL) throws {
         let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty, value.utf8.count <= 1024, value.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil else {
@@ -68,8 +68,8 @@ public enum DSHRuntime {
         let homeDirectory = environment["HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
             ?? FileManager.default.homeDirectoryForCurrentUser
         let executable = try resolveExecutable(config.dshPath, environment: environment, homeDirectory: homeDirectory)
-        guard let bridge = Bundle.main.url(forResource: "buble-dsh", withExtension: "mjs")
-            ?? Bundle.module.url(forResource: "buble-dsh", withExtension: "mjs") else { throw ChatFailure("应用缺少 DSH 桥接资源。") }
+        guard let bridge = Bundle.main.url(forResource: "bubble-dsh", withExtension: "mjs")
+            ?? Bundle.module.url(forResource: "bubble-dsh", withExtension: "mjs") else { throw ChatFailure("应用缺少 DSH 桥接资源。") }
         try makePrivate(home(root))
         let cwd = background ? mailbox.appendingPathComponent("workspace", isDirectory: true) : root.appendingPathComponent("dsh-workspace", isDirectory: true)
         try makePrivate(cwd)
@@ -93,7 +93,7 @@ public enum DSHRuntime {
             ["id": "session-telemetry-otel", "disabled": true],
             ["id": "compaction-basic", "config": ["auto": false]],
             ["id": "acp", "config": ["provider": "deepseek-official", "model": config.dshModel ?? defaultModel]],
-            ["insert": [["id": "buble-dsh", "name": bridge.path, "config": bridgeConfig]]]
+            ["insert": [["id": "bubble-dsh", "name": bridge.path, "config": bridgeConfig]]]
         ]
         if officialOnly {
             patch.append(["id": "llm-deepseek", "config": ["baseURL": "https://api.deepseek.com/anthropic"]])

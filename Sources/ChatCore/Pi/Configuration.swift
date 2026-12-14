@@ -7,7 +7,7 @@ public struct ChatFailure: LocalizedError {
 
 public struct Configuration: Decodable, Equatable {
     public static var defaultRoot: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/buble-chat", isDirectory: true)
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/bubble-chat", isDirectory: true)
     }
     public var codexPath: String?
     public var codexModel: String?
@@ -105,9 +105,9 @@ public struct Configuration: Decodable, Equatable {
         if !primary {
             proc.arguments! += ["--no-tools", "--no-skills", "--no-context-files", "--no-prompt-templates", "--no-approve"]
         } else if piPermission != .fullAccess {
-            env["BUBLE_PI_APPROVE_TOOLS"] = "1"
+            env["BUBBLE_PI_APPROVE_TOOLS"] = "1"
         }
-        if !primary || piPermission == .fullAccess { env.removeValue(forKey: "BUBLE_PI_APPROVE_TOOLS") }
+        if !primary || piPermission == .fullAccess { env.removeValue(forKey: "BUBBLE_PI_APPROVE_TOOLS") }
         if isolatedAdvice { proc.arguments! += ["--no-session"] }
         else {
             proc.arguments! += ["--session-dir", root.appendingPathComponent("sessions").path]
@@ -119,11 +119,11 @@ public struct Configuration: Decodable, Equatable {
             if primary { proc.arguments! += ["--extension", "builtin:mcp"] }
         }
         if !isolatedAdvice, let bridgeToken {
-            guard let bridge = Bundle.main.url(forResource: "buble-session", withExtension: "ts")
-                ?? Bundle.module.url(forResource: "buble-session", withExtension: "ts") else {
+            guard let bridge = Bundle.main.url(forResource: "bubble-session", withExtension: "ts")
+                ?? Bundle.module.url(forResource: "bubble-session", withExtension: "ts") else {
                 throw ChatFailure("应用缺少 pi 会话桥接资源，请重新构建。")
             }
-            env["BUBLE_SESSION_BRIDGE_TOKEN"] = bridgeToken; proc.environment = env
+            env["BUBBLE_SESSION_BRIDGE_TOKEN"] = bridgeToken; proc.environment = env
             proc.arguments! += ["--extension", bridge.path]
         }
         if let model, !model.isEmpty { proc.arguments! += ["--model", model] }

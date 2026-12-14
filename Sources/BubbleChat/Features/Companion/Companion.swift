@@ -311,7 +311,7 @@ struct CompanionSettings: View {
                 Text("仅在抽中后读取受支持应用的标题，可能包含文件名；过滤无法识别所有私密标题。浏览器标题不读取。未授权时不会读取标题。")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Text("想讨论一段文字？选中文字后，在原应用的「服务」菜单中选「用 Buble Chat 讨论选中文字」，确认后才发送。")
+            Text("想讨论一段文字？选中文字后，在原应用的「服务」菜单中选「用 Bubble Chat 讨论选中文字」，确认后才发送。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 if let problem = companion.problem { Text(problem).foregroundStyle(.orange) }

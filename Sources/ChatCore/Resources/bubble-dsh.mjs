@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
-// Loaded only in Buble's dedicated DSH profile, alongside the original ACP server.
+// Loaded only in Bubble's dedicated DSH profile, alongside the original ACP server.
 // A private, one-slot mailbox keeps ACP's stdin owned by the upstream transport.
-export const name = 'buble-dsh';
+export const name = 'bubble-dsh';
 export const inject = ['sessions', 'agents', 'permissionPresets', 'credentials', 'tools'];
 const bytesLimit = 2_000_000;
 const deepSeekRef = 'DEEPSEEK_API_KEY';
@@ -64,7 +64,7 @@ export function apply(ctx, config) {
   ctx.on('agent/status', ({ agent, status }) => phase.set(agent.session.id, status));
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/end' && session.header.origin !== 'subagent') {
-      write('buble/turnEnd', { sessionId: session.id, reason: event.data.reason.kind });
+      write('bubble/turnEnd', { sessionId: session.id, reason: event.data.reason.kind });
     }
   });
   let disposed = false;
@@ -122,7 +122,7 @@ export function apply(ctx, config) {
             // request, or turn-end notification; the agent's live turn counter is unchanged.
             const step = 0;
             return [['step/start', { turn, step }], ['assistant/message', { turn, step, stream: [], message: {
-              id: row.id, role: row.role, content, source: { kind: 'model', provider: 'buble-chat-import', model: 'buble-chat-import' }
+              id: row.id, role: row.role, content, source: { kind: 'model', provider: 'bubble-chat-import', model: 'bubble-chat-import' }
             } }, surface], ['step/end', { turn, step }]];
           });
           if (batch.length) session.append(batch);
@@ -132,18 +132,18 @@ export function apply(ctx, config) {
           await ctx.sessions.flush(session);
           const permission = ctx.permissionPresets.current(session);
           if (request.method === 'prepare' && permission !== request.permission) throw new Error('permission verification failed');
-          write('buble/receipt', { id: request.id, ok: true, count: observed.length, permission });
+          write('bubble/receipt', { id: request.id, ok: true, count: observed.length, permission });
         } catch {
-          write('buble/receipt', { id: request.id, ok: false });
+          write('bubble/receipt', { id: request.id, ok: false });
         }
       } while (dirty && !disposed);
     } catch {
-      write('buble/failure', {});
+      write('bubble/failure', {});
     } finally { draining = false; }
   }
   const watcher = watch(directory, (_event, file) => {
     if (file == null || String(file) === 'request.json') { dirty = true; void drain(); }
   });
-  watcher.on('error', () => write('buble/failure', {}));
+  watcher.on('error', () => write('bubble/failure', {}));
   ctx.effect(() => () => { disposed = true; watcher.close(); });
 }

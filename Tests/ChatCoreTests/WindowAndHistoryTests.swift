@@ -59,7 +59,7 @@ struct WindowAndHistoryTests {
         let encoded = try [
             ["type": "session"],
             ["type": "message", "id": "one", "message": ["role": "user", "content": "Hello", "timestamp": userDate.timeIntervalSince1970 * 1000]],
-            ["type": "custom_message", "id": "two", "parentId": "one", "customType": "buble-delivery", "content": "Digest",
+            ["type": "custom_message", "id": "two", "parentId": "one", "customType": "bubble-delivery", "content": "Digest",
              "timestamp": ISO8601DateFormatter().string(from: pushDate), "details": ["id": id.uuidString, "source": "rss"]]
         ].map { try JSONSerialization.data(withJSONObject: $0) }
         let bytes = Data(encoded.flatMap { Array($0) + [10] })

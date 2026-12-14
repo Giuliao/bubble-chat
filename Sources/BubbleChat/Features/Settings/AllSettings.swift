@@ -125,7 +125,7 @@ import ChatCore
             try CodexSetup.prepare(at: root)
             saved = try Configuration.prepare(at: root)
             codexHome = saved?.codexHome ?? ""
-            isError = false; message = "已选择 Buble Chat 专用 Codex 配置。"
+            isError = false; message = "已选择 Bubble Chat 专用 Codex 配置。"
             refreshCodexLogin(offerLogin: true)
         } catch { codexLogin = .failed(error.localizedDescription) }
     }
@@ -421,7 +421,7 @@ struct AllSettings: View {
 
     private var codexSection: some View {
         SettingsCard("Codex", symbol: "terminal") {
-            Text("使用 Buble Chat 专用配置，不改动终端 Codex 的配置、MCP 或登录。")
+            Text("使用 Bubble Chat 专用配置，不改动终端 Codex 的配置、MCP 或登录。")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 codexLoginStatus

@@ -40,7 +40,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             ('message_stop', {})
         ]
         if approval:
-            arguments = {'command': 'printf buble-fixture', 'description': 'Print a harmless test string',
+            arguments = {'command': 'printf bubble-fixture', 'description': 'Print a harmless test string',
                          'sandbox_permissions': 'danger-full-access', 'justification': 'Verify the desktop approval round trip'}
             events[1:5] = [
                 ('content_block_start', {'index': 0, 'content_block': {'type': 'tool_use', 'id': tool_id, 'name': 'bash', 'input': {}}}),

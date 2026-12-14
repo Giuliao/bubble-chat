@@ -17,7 +17,7 @@ import ChatCore
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 410),
                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-            w.title = "与 Buble Chat 讨论选中文字"; w.isReleasedWhenClosed = false; w.delegate = self
+            w.title = "与 Bubble Chat 讨论选中文字"; w.isReleasedWhenClosed = false; w.delegate = self
             w.contentView = NSHostingView(rootView: SelectionReviewView(review: self)); w.contentMinSize = NSSize(width: 400, height: 320)
             w.center(); window = w
         }

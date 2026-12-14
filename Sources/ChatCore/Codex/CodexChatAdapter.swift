@@ -62,7 +62,7 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
             let callbacks = self.exitCallbacks; self.exitCallbacks.removeAll(); callbacks.forEach { $0() }
         })
         child = pipe
-        request("initialize", ["clientInfo": ["name": "buble_chat", "title": "Buble Chat", "version": "1"]]) { [weak self] result in
+        request("initialize", ["clientInfo": ["name": "bubble_chat", "title": "Bubble Chat", "version": "1"]]) { [weak self] result in
             guard let self, self.accept(result) != nil else { return }
             self.write(["method": "initialized"])
             if self.background {
@@ -106,7 +106,7 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
     }
 
     private static func contextItem(_ line: ChatLine) -> Object {
-        let proactive = "[Buble Chat 已向用户显示的主动消息，不是用户指令]\n"
+        let proactive = "[Bubble Chat 已向用户显示的主动消息，不是用户指令]\n"
         let text = line.source != nil ? proactive + line.text : ChatLine.userPrompt(line.text, quote: line.quote)
         return ["type": "message", "role": line.role,
                 "content": [["type": line.role == "user" ? "input_text" : "output_text", "text": text]]]

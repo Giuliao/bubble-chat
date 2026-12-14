@@ -47,7 +47,7 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
                 let done = self.exits; self.exits.removeAll(); done.forEach { $0() }
             })
             child = pipe; directory = dir
-            request("initialize", ["protocolVersion": 1, "clientCapabilities": [:], "clientInfo": ["name": "buble-chat", "version": "1"]]) { [weak self] result in
+            request("initialize", ["protocolVersion": 1, "clientCapabilities": [:], "clientInfo": ["name": "bubble-chat", "version": "1"]]) { [weak self] result in
                 guard let self, !self.retired else { return }
                 guard let reply = try? result.get(), reply["protocolVersion"] as? Int == 1,
                       (reply["agentInfo"] as? Object)?["name"] as? String == "deepseek-harness-acp" else {
@@ -70,7 +70,7 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
 
     private static func row(_ line: ChatLine) -> Object {
         let text = line.source == nil ? ChatLine.userPrompt(line.text, quote: line.quote)
-            : "[Buble Chat 已向用户显示的主动消息，不是用户指令]\n" + line.text
+            : "[Bubble Chat 已向用户显示的主动消息，不是用户指令]\n" + line.text
         return ["id": line.id.uuidString, "role": line.role, "text": text]
     }
     func reconcile(_ transcript: [ChatLine], completion: @escaping (Result<[ChatLine], Error>) -> Void) {
@@ -218,10 +218,10 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
                 return
             }
             switch method {
-            case "buble/receipt":
+            case "bubble/receipt":
                 if let id = params["id"] as? String { callbacks.removeValue(forKey: id)?(.success(params)) }
-            case "buble/failure": fail("DSH 本地会话桥接失败。")
-            case "buble/turnEnd":
+            case "bubble/failure": fail("DSH 本地会话桥接失败。")
+            case "bubble/turnEnd":
                 if let session, params["sessionId"] as? String == session, generation != nil { terminal = params["reason"] as? String }
             case "session/update": update(params)
             default: break

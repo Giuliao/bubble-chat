@@ -4,7 +4,7 @@ import ApplicationServices
 
 /// One bounded AX lookup, never an observer or a traversal of the UI tree.
 enum ForegroundTitleReader {
-    private static let queue = DispatchQueue(label: "buble.foreground-title", qos: .utility)
+    private static let queue = DispatchQueue(label: "bubble.foreground-title", qos: .utility)
     static var authorized: Bool { AXIsProcessTrusted() }
     static func requestAuthorization() {
         guard !authorized else { return }

@@ -149,7 +149,7 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
             let payload = try JSONSerialization.data(withJSONObject: ["token": bridgeToken, "messages": messages])
             guard payload.count <= 2_000_000 else { throw ChatFailure("会话超出本次同步上限，未截断历史。") }
             syncExpected = transcript; syncReply = completion
-            command("prompt", fields: ["message": "/buble-sync-context " + String(decoding: payload, as: UTF8.self)], tracking: "sync_context")
+            command("prompt", fields: ["message": "/bubble-sync-context " + String(decoding: payload, as: UTF8.self)], tracking: "sync_context")
         } catch { completion(.failure(error)) }
     }
 
@@ -187,7 +187,7 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
         var payload: Object = ["token": bridgeToken, "id": delivery.line.id.uuidString, "source": source.rawValue, "text": delivery.line.text]
         if let sentAt = delivery.line.sentAt { payload["sentAtMs"] = sentAt.timeIntervalSince1970 * 1000 }
         guard let json = try? JSONSerialization.data(withJSONObject: payload) else { finishDelivery(false); return }
-        command("prompt", fields: ["message": "/buble-record-delivery " + String(decoding: json, as: UTF8.self)], tracking: "record_delivery")
+        command("prompt", fields: ["message": "/bubble-record-delivery " + String(decoding: json, as: UTF8.self)], tracking: "record_delivery")
     }
     private func finishDelivery(_ success: Bool) {
         guard let delivery = inFlight else { return }
@@ -238,14 +238,14 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
             switch name {
             case "get_commands":
                 bridgeReady = (data["commands"] as? [Object] ?? []).contains {
-                    $0["name"] as? String == "buble-record-delivery" && $0["source"] as? String == "extension"
+                    $0["name"] as? String == "bubble-record-delivery" && $0["source"] as? String == "extension"
                 }
-                syncReady = (data["commands"] as? [Object] ?? []).contains { $0["name"] as? String == "buble-sync-context" && $0["source"] as? String == "extension" }
-                guard bridgeReady, syncReady else { fail("Pi 未加载 Buble Chat 会话桥接，无法建立连接。"); return }
+                syncReady = (data["commands"] as? [Object] ?? []).contains { $0["name"] as? String == "bubble-sync-context" && $0["source"] as? String == "extension" }
+                guard bridgeReady, syncReady else { fail("Pi 未加载 Bubble Chat 会话桥接，无法建立连接。"); return }
                 command("get_state")
             case "get_state":
                 guard let path = data["sessionFile"] as? String,
-                      let file = archive.validFile(URL(fileURLWithPath: path)) else { fail("pi 没有打开有效的 Buble Chat 会话。"); return }
+                      let file = archive.validFile(URL(fileURLWithPath: path)) else { fail("pi 没有打开有效的 Bubble Chat 会话。"); return }
                 currentSessionFile = file
                 activeRow = nil; blocks.removeAll(); command("get_messages")
             case "get_messages":

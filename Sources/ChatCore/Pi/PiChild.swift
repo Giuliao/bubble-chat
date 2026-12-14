@@ -7,7 +7,7 @@ final class JSONLChild<Event> {
     private let label: String
     private let process: Process
     private let input = Pipe(), output = Pipe(), errors = Pipe()
-    private let writer = DispatchQueue(label: "buble.agent.stdin")
+    private let writer = DispatchQueue(label: "bubble.agent.stdin")
     private var closing = false
     private var diagnostics = Data() // written by stderr worker; read only after group completion
     init(_ process: Process, label: String, decode: @escaping (Data) throws -> Event?) {

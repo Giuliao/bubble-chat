@@ -5,7 +5,7 @@ import Foundation
 import Testing
 @testable import ChatCore
 
-// Opt in: BUBLE_TEST_PI=/absolute/path/to/pi swift test --disable-xctest
+// Opt in: BUBBLE_TEST_PI=/absolute/path/to/pi swift test --disable-xctest
 // Exercises the exact ChatSession / PiChild used by the panel against a real Pi process.
 struct IntegrationTests {
     @MainActor private func wait(_ label: String, session: ChatSession? = nil, until condition: () -> Bool) async throws {
@@ -16,7 +16,7 @@ struct IntegrationTests {
             try await Task.sleep(nanoseconds: 15_000_000)
         }
     }
-    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["BUBLE_TEST_PI"] != nil))
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["BUBBLE_TEST_PI"] != nil))
     func realPiStreamCancelAndResume() async throws {
         let file = FileManager.default, temp = file.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let root = temp.appendingPathComponent("agent"), portFile = temp.appendingPathComponent("port")
@@ -27,14 +27,14 @@ struct IntegrationTests {
         defer { if server.isRunning { server.terminate(); server.waitUntilExit() } }
         try await wait("本地模拟端点") { file.fileExists(atPath: portFile.path) }
         let port = try String(contentsOf: portFile, encoding: .utf8)
-        let providers: Object = ["providers": ["buble-fixture": ["baseUrl": "http://127.0.0.1:\(port)/v1", "api": "openai-completions", "apiKey": "dummy", "models": [["id": "test"]]]]]
+        let providers: Object = ["providers": ["bubble-fixture": ["baseUrl": "http://127.0.0.1:\(port)/v1", "api": "openai-completions", "apiKey": "dummy", "models": [["id": "test"]]]]]
         // Stand-in for a user's existing CLI profile: no --model and no credentials in the app profile.
         let profile = temp.appendingPathComponent(".pi/agent")
         try file.createDirectory(at: profile, withIntermediateDirectories: true)
         try JSONSerialization.data(withJSONObject: providers).write(to: profile.appendingPathComponent("models.json"))
-        let defaults: Object = ["defaultProvider": "buble-fixture", "defaultModel": "test", "retry": ["enabled": true, "maxRetries": 1, "baseDelayMs": 100]]
+        let defaults: Object = ["defaultProvider": "bubble-fixture", "defaultModel": "test", "retry": ["enabled": true, "maxRetries": 1, "baseDelayMs": 100]]
         try JSONSerialization.data(withJSONObject: defaults).write(to: profile.appendingPathComponent("settings.json"))
-        let app = ["piPath": ProcessInfo.processInfo.environment["BUBLE_TEST_PI"]!]
+        let app = ["piPath": ProcessInfo.processInfo.environment["BUBBLE_TEST_PI"]!]
         try JSONSerialization.data(withJSONObject: app).write(to: root.appendingPathComponent("app.json"))
         let env = ["HOME": temp.path, "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin", "PI_OFFLINE": "1", "PI_TELEMETRY": "0", "NO_PROXY": "127.0.0.1,localhost"]
         var chat = ChatSession(root: root, environment: env)

@@ -137,7 +137,7 @@ struct ChatOverlay: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(nsImage: BubbleMark.template).renderingMode(.template).foregroundStyle(accent).accessibilityHidden(true)
-                Text("Buble Chat").font(.system(size: 14, weight: .semibold, design: .rounded))
+                Text("Bubble Chat").font(.system(size: 14, weight: .semibold, design: .rounded))
                 Circle().fill(ChatStatusIndicator.color(for: chat.phase)).frame(width: 6, height: 6).accessibilityHidden(true)
                 Text(status).foregroundStyle(.secondary).font(.caption).lineLimit(1)
                 Spacer(minLength: 8)

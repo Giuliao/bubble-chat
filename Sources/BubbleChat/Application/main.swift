@@ -64,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         unread.$entries.map { !$0.isEmpty }.removeDuplicates().sink { [weak self] hasUnread in
             guard let self else { return }
             self.statusUnreadShine?.setUnread(hasUnread)
-            self.statusItem.button?.setAccessibilityLabel(hasUnread ? "Buble Chat，有未读消息" : "Buble Chat")
+            self.statusItem.button?.setAccessibilityLabel(hasUnread ? "Bubble Chat，有未读消息" : "Bubble Chat")
         }.store(in: &unreadObservers)
         session.completedReply.sink { [weak self] line in
             guard let self, self.panel?.isKeyWindow != true || self.composer.showingActivity || self.composer.pinsUnreadPosition else { return }
@@ -148,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let host = NSHostingController(rootView: view)
             host.sizingOptions = []
             let window = NSWindow(contentViewController: host)
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]; window.title = "Buble Chat 设置"; window.isReleasedWhenClosed = false
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]; window.title = "Bubble Chat 设置"; window.isReleasedWhenClosed = false
             window.contentMinSize = NSSize(width: 640, height: 360)
             let room = (panel?.screen ?? NSScreen.main)?.visibleFrame.size ?? NSSize(width: 1100, height: 800)
             window.setContentSize(NSSize(width: min(800, room.width - 30), height: min(480, room.height - 64)))
@@ -187,11 +187,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         for (title, action, key) in [("撤销", "undo:", "z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"), ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")] {
             edit.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
         }
-        let appItem = NSMenuItem(), appMenu = NSMenu(title: "Buble Chat")
+        let appItem = NSMenuItem(), appMenu = NSMenu(title: "Bubble Chat")
         let pref = appMenu.addItem(withTitle: "设置…", action: #selector(settings), keyEquivalent: ","); pref.target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "关闭窗口", action: #selector(closeKeyWindow(_:)), keyEquivalent: "w").target = self
-        appMenu.addItem(.separator()); appMenu.addItem(withTitle: "退出 Buble Chat", action: #selector(quit), keyEquivalent: "q").target = self
+        appMenu.addItem(.separator()); appMenu.addItem(withTitle: "退出 Bubble Chat", action: #selector(quit), keyEquivalent: "q").target = self
         menu.addItem(appItem); appItem.submenu = appMenu; menu.addItem(editItem); editItem.submenu = edit; NSApp.mainMenu = menu
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = BubbleMark.template
@@ -201,7 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             button.addSubview(shine); statusUnreadShine = shine
         }
         let actions = statusMenu
-        for (title, selector) in [("显示 / 隐藏聊天", #selector(toggle)), ("设置…", #selector(settings)), ("诊断日志…", #selector(openDiagnostics)), ("打开配置目录", #selector(openConfig)), ("退出 Buble Chat", #selector(quit))] {
+        for (title, selector) in [("显示 / 隐藏聊天", #selector(toggle)), ("设置…", #selector(settings)), ("诊断日志…", #selector(openDiagnostics)), ("打开配置目录", #selector(openConfig)), ("退出 Bubble Chat", #selector(quit))] {
             if selector == #selector(settings) || selector == #selector(quit) { actions.addItem(.separator()) }
             let item = actions.addItem(withTitle: title, action: selector, keyEquivalent: ""); item.target = self
         }
@@ -212,7 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         panel = ChatPanel(contentRect: NSRect(x: max(screen.minX, screen.maxX - minimum.width - 22), y: screen.minY + 22, width: minimum.width, height: minimum.height))
         panel.isFloatingPanel = true; panel.level = .floating; panel.hidesOnDeactivate = false
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.isReleasedWhenClosed = false
-        panel.title = "Buble Chat"; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.title = "Bubble Chat"; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let chatHost = NSHostingView(rootView: ChatOverlay(chat: session, activity: activity, prefs: prefs, composer: composer, didReveal: { [weak self] in self?.didReveal($0) }, rssHistory: { [rss] in AnyView(RSSHistoryView(rss: rss)) }, settings: { [weak self] in self?.settings() }, close: { [weak self] in self?.panel.performClose(nil) }))
         chatHost.sizingOptions = [] // ChatPanel owns the layout minimum, not the current page.
         panel.installContent(chatHost)
@@ -271,7 +271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                                        testAgent: { [weak self] in self?.companion.testAgent() })
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
             window.styleMask = [.titled, .closable, .resizable]
-            window.title = "Buble Chat 诊断日志"; window.isReleasedWhenClosed = false
+            window.title = "Bubble Chat 诊断日志"; window.isReleasedWhenClosed = false
             window.contentMinSize = NSSize(width: 630, height: 300)
             window.setContentSize(NSSize(width: 780, height: 430)); window.center()
             window.level = .floating; diagnosticsWindow = window

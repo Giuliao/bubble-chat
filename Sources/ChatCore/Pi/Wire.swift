@@ -50,12 +50,12 @@ public struct ChatLine: Identifiable, Equatable, Codable {
             line.sentAt = sentAt
             if role == "assistant" { line.unreadKey = replyKey(text, timestamp: timestamp) }
             return line
-        case "custom" where message["customType"] as? String == "buble-sync-context":
+        case "custom" where message["customType"] as? String == "bubble-sync-context":
             guard let details = message["details"] as? Object,
                   let data = try? JSONSerialization.data(withJSONObject: details),
                   let line = try? JSONDecoder().decode(Self.self, from: data), line.text == text else { return nil }
             return line
-        case "custom" where message["customType"] as? String == "buble-delivery":
+        case "custom" where message["customType"] as? String == "bubble-delivery":
             guard let details = message["details"] as? Object, let source = details["source"] as? String,
                   let kind = ActivityMessage.Source(rawValue: source), let value = details["id"] as? String,
                   let id = UUID(uuidString: value) else { return nil }

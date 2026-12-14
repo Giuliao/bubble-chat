@@ -176,12 +176,12 @@ import Testing
         #expect(chat.agentID == "codex" && chat.phase == .ready && chat.lines == transcript && !replayed)
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["BUBLE_TEST_CODEX"] != nil))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BUBBLE_TEST_CODEX"] != nil))
     func realCodexAcceptsBothPermissionModesAndImportsWithoutCallingAModel() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         var config = try Configuration.prepare(at: root)
         defer { try? FileManager.default.removeItem(at: root) }
-        config.codexPath = ProcessInfo.processInfo.environment["BUBLE_TEST_CODEX"]
+        config.codexPath = ProcessInfo.processInfo.environment["BUBBLE_TEST_CODEX"]
         try config.saveConnection(at: root)
         try CodexSetup.prepare(at: root, environment: ["HOME": root.path, "PATH": "/usr/bin:/bin"])
         let archive = SessionArchive(root: root), file = try archive.makeEmpty()
@@ -244,7 +244,7 @@ import Testing
         var config = try Configuration.prepare(at: root)
         defer { try? FileManager.default.removeItem(at: root) }
         config.codexPath = try fixtureCLI(in: root).path; try config.saveConnection(at: root)
-        let chat = ChatSession(root: root, environment: ["BUBLE_FIXTURE_MISMATCH": "1"])
+        let chat = ChatSession(root: root, environment: ["BUBBLE_FIXTURE_MISMATCH": "1"])
         #expect(chat.switchAgent("codex"))
         try await wait { chat.phase != .connecting }
         #expect(chat.agentID == "pi" && chat.phase == .offline)

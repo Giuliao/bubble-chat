@@ -117,12 +117,12 @@ import Testing
         #expect(outcome == .cancelled)
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["BUBLE_TEST_CODEX"] != nil))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BUBBLE_TEST_CODEX"] != nil))
     func realCLIStatusDoesNotUseTheTerminalLogin() async throws {
         let root = try temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         var config = try Configuration.prepare(at: root)
-        config.codexPath = ProcessInfo.processInfo.environment["BUBLE_TEST_CODEX"]
+        config.codexPath = ProcessInfo.processInfo.environment["BUBBLE_TEST_CODEX"]
         try config.saveConnection(at: root)
         let env = ["HOME": root.path, "PATH": "/usr/bin:/bin"]
         try CodexSetup.prepare(at: root, environment: env)
