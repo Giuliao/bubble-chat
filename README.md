@@ -76,6 +76,8 @@ sh scripts/build-app.sh
 open dist/BubbleChat.app
 ```
 
+首次构建前先运行一次 `sh scripts/make-signing-identity.sh`，在 `~/.config/bubble-chat/signing/` 下创建本地签名身份；`build-app.sh` 会用它签名。ad-hoc 签名把辅助功能、麦克风、屏幕录制等 TCC 授权绑在每次构建的 cdhash 上，重新构建即失效；改用固定证书后，授权要求变成「Bundle ID + 证书」，重新构建不再需要重新授权。找不到身份时脚本会退回 ad-hoc 签名并打印警告。
+
 开发时也可直接 `swift run BubbleChat`。Pi CLI 为独立运行依赖，本工程未捆绑或安装 pi；使用 0.99.1 验证，需支持 `agent_settled` 与当前启动参数。
 
 ## 直接使用已有的 pi 模型
