@@ -97,9 +97,14 @@ import AppKit
         let reported = host.convertToScreen(button.convert(button.bounds, to: nil))
         let type = event?.type
         let isClick = type == .leftMouseDown || type == .leftMouseUp || type == .rightMouseDown || type == .rightMouseUp
-        let point = isClick ? NSEvent.mouseLocation : nil
+        let eventPoint = isClick && (event?.window === host || event?.window == nil) ? event?.cgEvent?.unflippedLocation : nil
+        let screens = NSScreen.screens
+        let point = StatusMenuPlacement.openingPoint(event: eventPoint, cursor: NSEvent.mouseLocation,
+                                                    keyboard: type == .keyDown || type == .keyUp, screens: screens.map(\.frame),
+                                                    barHeight: max(reported.height, NSStatusBar.system.thickness) + 6)
         let reference = point ?? CGPoint(x: reported.midX, y: reported.midY)
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(reference) }) ?? host.screen else {
+        let anchor = point == nil ? "status_item" : (point == eventPoint ? "click_event" : "menu_bar_cursor")
+        guard let screen = screens.first(where: { $0.frame.contains(reference) }) ?? host.screen else {
             trace("missing_screen"); session.cancel(); return
         }
         tracking = session
@@ -115,7 +120,7 @@ import AppKit
         panel.orderFrontRegardless()
         panel.makeKey()
         panel.makeFirstResponder(buttons.first)
-        trace("ordered visible=\(panel.isVisible) active_space=\(panel.isOnActiveSpace)")
+        trace("ordered visible=\(panel.isVisible) active_space=\(panel.isOnActiveSpace) anchor=\(anchor)")
         if localEvents == nil {
             localEvents = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
                 let handled = MainActor.assumeIsolated {

@@ -15,11 +15,15 @@ import ChatCore
                 flushHabits()
                 if options.enabled && options.learnHabits { loadHabitsIfNeeded() }
             }
-            if options.enabled != oldValue.enabled { followForeground() }
+            if options.enabled != oldValue.enabled {
+                followForeground()
+                if options.enabled { requestAccessibilityIfNeeded() }
+            }
             logOptions()
         }
     }
     @Published private(set) var problem: String?
+    @Published private(set) var accessibilityGranted = false
     private let file: URL, advisor: BackgroundAgent, chat: ChatSession, show: (String, String) -> Void, showPreview: (String, String) -> Void
     private let log: DiagnosticLog
     private let habitsFile: URL
@@ -52,7 +56,30 @@ import ChatCore
         running = true
         if options.enabled && options.learnHabits { loadHabitsIfNeeded() }
         subscribe()
+        DispatchQueue.main.async { [weak self] in self?.requestAccessibilityIfNeeded() }
     }
+
+    func refreshAccessibility() {
+        let granted = ForegroundTitleReader.authorized
+        guard granted != accessibilityGranted else { return }
+        accessibilityGranted = granted
+        if granted { _ = AccessibilityOnboarding.startup(root: chat.root, trusted: true) }
+        followForeground()
+    }
+
+    private func requestAccessibilityIfNeeded() {
+        guard running, options.enabled else { return }
+        refreshAccessibility()
+        let decision = AccessibilityOnboarding.startup(root: chat.root, trusted: accessibilityGranted)
+        log.note("companion accessibility_onboarding=\(decision.rawValue)")
+        if decision == .requestOnce { ForegroundTitleReader.requestAuthorization() }
+    }
+
+    func openAccessibilitySettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
     func stop() {
         running = false; cancelAutomatic("app_stopping"); listeners.removeAll(); focusEvents.stop()
         flushHabits(); diagnosticAdvisor.cancel()
@@ -304,7 +331,17 @@ struct CompanionSettings: View {
             Text("本机只保存最近 7 天的类别组合计数，不保存操作流水；让当前 Agent 生成时，最多附两条与当前情境相关的重复组合。关闭后停止学习和使用，也可以随时清除旧摘要。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
-            Button("检查或请求辅助功能权限") { ForegroundTitleReader.requestAuthorization() }
+            HStack {
+                Label(companion.accessibilityGranted ? "辅助功能已授权" : "辅助功能未授权",
+                      systemImage: companion.accessibilityGranted ? "checkmark.circle" : "exclamationmark.circle")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if !companion.accessibilityGranted {
+                    Button("申请辅助功能权限") { ForegroundTitleReader.requestAuthorization() }
+                    Button("打开系统设置") { companion.openAccessibilitySettings() }
+                }
+            }
+            .onAppear { companion.refreshAccessibility() }
             Toggle("也把窗口标题发送给当前 Agent", isOn: $companion.options.shareWindowTitle)
                 .disabled(!companion.options.enabled || !companion.options.usePi)
             if companion.options.shareWindowTitle {

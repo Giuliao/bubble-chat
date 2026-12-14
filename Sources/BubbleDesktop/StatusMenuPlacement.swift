@@ -8,6 +8,17 @@ public enum StatusMenuPlacement {
         item.menu = menu
     }
 
+    // An expanded-interface callback can arrive without the original NSEvent.
+    // Only accept pointer samples in a display's menu bar, never one over its content.
+    static func openingPoint(event: CGPoint?, cursor: CGPoint, keyboard: Bool, screens: [CGRect], barHeight: CGFloat) -> CGPoint? {
+        guard !keyboard else { return nil }
+        return [event, cursor].compactMap { $0 }.first { point in
+            screens.contains { screen in
+                screen.contains(point) && point.y >= screen.maxY - barHeight
+            }
+        }
+    }
+
     static func hitFrame(icon: CGRect, click: CGPoint?) -> CGRect {
         guard let click, !icon.insetBy(dx: -2, dy: -2).contains(click) else { return icon }
         return CGRect(x: click.x - icon.width / 2, y: click.y - icon.height / 2, width: icon.width, height: icon.height)

@@ -160,15 +160,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // Keep Settings above our floating chat only while Bubble Chat is active.
     // A normal-level Settings window can sit behind Finder without losing its state.
-    func applicationDidBecomeActive(_ note: Notification) { preferencesWindow?.level = .floating }
+    func applicationDidBecomeActive(_ note: Notification) {
+        preferencesWindow?.level = .floating
+        companion.refreshAccessibility()
+    }
     func applicationDidResignActive(_ note: Notification) { preferencesWindow?.level = .normal }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
-        let trusted = ForegroundTitleReader.authorized
-        let onboarding = AccessibilityOnboarding.startup(root: session.root, trusted: trusted)
-        log.note("app started version=\(version) accessibility=\(trusted)")
-        log.note("app accessibility_onboarding=\(onboarding.rawValue)")
+        log.note("app started version=\(version) accessibility=\(ForegroundTitleReader.authorized)")
         sessionProbe = session.$phase.removeDuplicates().sink { [log] phase in log.note("chat phase=\(phase)") }
         themeSubscription = prefs.$value.map(\.theme).removeDuplicates().sink { theme in
             switch theme {
@@ -233,11 +233,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         session.connect(); monitors.start(); companion.start(); voice.start(); rss.start()
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
-        DispatchQueue.main.async { [weak self] in
-            guard let self, !self.quitting, onboarding == .requestOnce, !ForegroundTitleReader.authorized else { return }
-            self.log.note("app accessibility_request_invoked")
-            ForegroundTitleReader.requestAuthorization()
-        }
     }
     private func configureStatusMenu(_ menu: NSMenu) {
         #if compiler(>=6.4)

@@ -18,21 +18,22 @@ struct AccessibilityOnboardingTests {
             }
         }
     }
-    @Test func existingInstallationNeverGetsAnUpgradePrompt() throws {
-        for legacy in ["app.json", "diagnostics.log", "diagnostics.previous.log"] {
-            try withRoot { root in
-                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-                let old = root.appendingPathComponent(legacy)
-                try Data().write(to: old)
-                #expect(AccessibilityOnboarding.startup(root: root, trusted: false) == .existingInstall)
-                try FileManager.default.removeItem(at: old)
-                #expect(AccessibilityOnboarding.startup(root: root, trusted: false) == .alreadyHandled)
+    @Test func upgradingWithoutActualTrustPromptsOnceDespiteLegacyReceipt() throws {
+        try withRoot { root in
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            for legacy in ["app.json", "diagnostics.log", "accessibility-onboarding.seen"] {
+                try Data().write(to: root.appendingPathComponent(legacy))
             }
+            #expect(AccessibilityOnboarding.startup(root: root, trusted: false) == .requestOnce)
+            #expect(AccessibilityOnboarding.startup(root: root, trusted: false) == .alreadyHandled)
         }
     }
-    @Test func revocationDoesNotRestartOnboarding() throws {
+    @Test func trustedStartupNeverPromptsAndLaterRevocationCanPromptOnce() throws {
         try withRoot { root in
             #expect(AccessibilityOnboarding.startup(root: root, trusted: true) == .alreadyTrusted)
+            #expect(AccessibilityOnboarding.startup(root: root, trusted: false) == .requestOnce)
+            #expect(AccessibilityOnboarding.startup(root: root, trusted: true) == .alreadyTrusted)
+            #expect(AccessibilityOnboarding.startup(root: root, trusted: false) == .requestOnce)
             #expect(AccessibilityOnboarding.startup(root: root, trusted: false) == .alreadyHandled)
         }
     }
