@@ -69,7 +69,7 @@ struct ConversationHistory: View {
                                             if let date = line.sentAt { MessageTimestamp(date: date) }
                                         }
                                         if let quote = line.quote { Text(verbatim: quote).font(.caption).foregroundStyle(.secondary) }
-                                        MarkdownMessage(source: line.text).equatable()
+                                        MessageContent(source: line.text).equatable()
                                     }
                                 }
                             }.frame(maxWidth: .infinity, alignment: .leading)

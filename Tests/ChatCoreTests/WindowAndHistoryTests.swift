@@ -6,33 +6,24 @@ import Testing
 
 struct WindowAndHistoryTests {
     @MainActor @Test func composerUsesContainerFocusWithoutDisablingTextSelection() {
-        let field = ComposerField.makeField(text: "草稿")
-        let editor = NSTextView(frame: .zero)
+        let view = ComposerField.makeTextView(text: "草稿")
         let other = NSTextView(frame: .zero)
-        #expect(field.focusRingType == .none)
-        #expect(field.cell?.focusRingType == NSFocusRingType.none)
-        #expect(field.isEditable && field.isSelectable)
-        #expect(ComposerField.Field.ownsFocus(inKeyWindow: true, responder: field, field: field, editor: nil))
-        #expect(ComposerField.Field.ownsFocus(inKeyWindow: true, responder: editor, field: field, editor: editor))
-        #expect(!ComposerField.Field.ownsFocus(inKeyWindow: false, responder: editor, field: field, editor: editor))
-        #expect(!ComposerField.Field.ownsFocus(inKeyWindow: true, responder: other, field: field, editor: editor))
+        #expect(view.isEditable && view.isSelectable)
+        #expect(ComposerField.ComposerTextView.ownsFocus(inKeyWindow: true, responder: view, textView: view))
+        #expect(!ComposerField.ComposerTextView.ownsFocus(inKeyWindow: false, responder: view, textView: view))
+        #expect(!ComposerField.ComposerTextView.ownsFocus(inKeyWindow: true, responder: other, textView: view))
     }
 
     @MainActor @Test func draftUpdatesKeepTheNativeSelection() {
-        final class EditingField: NSTextField {
-            let editor = NSTextView(frame: .zero)
-            override func currentEditor() -> NSText? { editor }
-        }
-        let field = EditingField(frame: .zero)
-        field.editor.string = "草稿左右"
-        field.editor.setSelectedRange(NSRange(location: 1, length: 2))
-        ComposerField.sync("草稿左右", to: field)
-        #expect(field.editor.selectedRange() == NSRange(location: 1, length: 2))
-        ComposerField.sync("另一条草稿", to: field)
-        #expect(field.editor.string == "另一条草稿")
-        #expect(field.editor.selectedRange() == NSRange(location: 1, length: 2))
-        ComposerField.sync("", to: field)
-        #expect(field.editor.string.isEmpty && field.editor.selectedRange() == NSRange(location: 0, length: 0))
+        let view = ComposerField.makeTextView(text: "草稿左右")
+        view.setSelectedRange(NSRange(location: 1, length: 2))
+        ComposerField.sync("草稿左右", to: view)
+        #expect(view.selectedRange() == NSRange(location: 1, length: 2))
+        ComposerField.sync("另一条草稿", to: view)
+        #expect(view.string == "另一条草稿")
+        #expect(view.selectedRange() == NSRange(location: 1, length: 2))
+        ComposerField.sync("", to: view)
+        #expect(view.string.isEmpty && view.selectedRange() == NSRange(location: 0, length: 0))
     }
 
     @MainActor @Test func oneSelectionSpansMultipleParagraphsAndSurvivesRestyling() {

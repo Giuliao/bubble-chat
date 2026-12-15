@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import ChatCore
 import BubbleDesktop
 
@@ -55,8 +56,19 @@ private struct ResizeGrip: NSViewRepresentable {
 }
 
 final class Composer: ObservableObject {
+    struct Draft {
+        var text: String
+        var quote: ActivityMessage?
+        var attachments: [ChatAttachment]
+    }
+
     @Published var text = ""
+    @Published var attachments: [ChatAttachment] = []
     @Published var inputFocused = false
+    @Published var mentionLocation: Int?
+    @Published var dropTargeted = false
+    @Published var focusRequest = 0
+    @Published var attachmentError: String?
     @Published var showingActivity = false
     @Published var showingRSS = false
     @Published var replyingTo: ActivityMessage?
@@ -69,18 +81,162 @@ final class Composer: ObservableObject {
     @Published var revealedKey: String?
     var pinsUnreadPosition = false
     private var activeFile: URL?
-    private var drafts: [URL: (text: String, quote: ActivityMessage?)] = [:]
+    private var drafts: [URL: Draft] = [:]
+    private var root: URL?
+    private var history = ReferenceHistory()
+    var maxAttachmentCount: Int { 20 }
+    var referenceDirectory: URL? { history.searchDirectory.map { URL(fileURLWithPath: $0) } }
+    var referenceHistorySnapshot: ReferenceHistory { history }
+
+    func configure(root: URL) {
+        guard self.root == nil else { return }
+        self.root = root
+        history = ReferenceHistory.load(root: root)
+    }
 
     func useSession(_ file: URL?) {
         guard file != activeFile else { return }
         if let activeFile {
-            if text.isEmpty && replyingTo == nil { drafts.removeValue(forKey: activeFile) }
-            else { drafts[activeFile] = (text, replyingTo) }
+            if text.isEmpty && replyingTo == nil && attachments.isEmpty { drafts.removeValue(forKey: activeFile) }
+            else { drafts[activeFile] = Draft(text: text, quote: replyingTo, attachments: attachments) }
         }
         activeFile = file
         guideHover = nil; browsingFromGuide = false
+        mentionLocation = nil; dropTargeted = false; attachmentError = nil
         let draft = file.flatMap { drafts[$0] }
-        text = draft?.text ?? ""; replyingTo = draft?.quote
+        text = draft?.text ?? ""; replyingTo = draft?.quote; attachments = draft?.attachments ?? []
+    }
+
+    func requestFocus() {
+        inputFocused = true
+        focusRequest += 1
+    }
+
+    func clearAfterSend() {
+        text = ""; attachments = []; replyingTo = nil
+        mentionLocation = nil; dropTargeted = false; attachmentError = nil
+    }
+
+    func addReferences(_ items: [ChatAttachment], updateSearchDirectory: Bool = true) {
+        guard !items.isEmpty else { return }
+        var updated = attachments
+        var accepted: [ChatAttachment] = []
+        for item in items where !updated.contains(where: { $0.path == item.path }) {
+            guard updated.count < maxAttachmentCount else {
+                attachmentError = "最多附加 \(maxAttachmentCount) 个文件或图片。"
+                break
+            }
+            updated.append(item)
+            accepted.append(item)
+        }
+        guard !accepted.isEmpty else { return }
+        attachments = updated
+        attachmentError = nil
+        history.record(accepted, updateSearchDirectory: updateSearchDirectory)
+        if let root { try? history.save(root: root) }
+    }
+
+    func removeAttachment(_ item: ChatAttachment) {
+        attachments.removeAll { $0.path == item.path }
+        attachmentError = nil
+    }
+
+    func addFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        addReferences(urls.map { ChatAttachment(url: $0) })
+        requestFocus()
+    }
+
+    func addImageData(_ data: Data, suggestedName: String? = nil) {
+        guard let root else { return }
+        guard let png = Self.pngData(from: data) else {
+            attachmentError = "无法识别这张图片，未添加。"
+            return
+        }
+        do {
+            let original = (suggestedName ?? "image.png") as NSString
+            let base = original.deletingPathExtension
+            let name = (base.isEmpty ? "image" : base) + ".png"
+            let item = try AttachmentStore(root: root).storeImage(png, filename: name)
+            addReferences([item])
+            attachmentError = nil
+            requestFocus()
+        } catch {
+            attachmentError = error.localizedDescription
+        }
+    }
+
+    static func pngData(from data: Data) -> Data? {
+        if let bitmap = NSBitmapImageRep(data: data),
+           let png = bitmap.representation(using: .png, properties: [:]) { return png }
+        guard let image = NSImage(data: data), let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff) else { return nil }
+        return bitmap.representation(using: .png, properties: [:])
+    }
+
+    func beginMention(at location: Int) {
+        guard mentionLocation == nil else { return }
+        mentionLocation = location
+    }
+
+    func cancelMention() {
+        mentionLocation = nil
+        requestFocus()
+    }
+
+    func chooseReference(_ item: ChatAttachment) {
+        addReferences([item], updateSearchDirectory: false)
+        removeMentionMarker()
+        mentionLocation = nil
+        requestFocus()
+    }
+
+    func chooseReferences(_ items: [ChatAttachment]) {
+        addReferences(items)
+        removeMentionMarker()
+        mentionLocation = nil
+        requestFocus()
+    }
+
+    private func removeMentionMarker() {
+        guard let location = mentionLocation else { return }
+        let ns = text as NSString
+        guard location >= 0, location < ns.length, ns.character(at: location) == 0x40 else { return }
+        text = ns.replacingCharacters(in: NSRange(location: location, length: 1), with: "")
+    }
+
+    func insertQuote(_ selection: String) {
+        text = ComposerText.insertingQuote(selection, into: text)
+        requestFocus()
+    }
+
+    @discardableResult
+    func acceptDrop(_ providers: [NSItemProvider]) -> Bool {
+        let supported = providers.contains {
+            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+                || $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+        }
+        guard supported else { return false }
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { [weak self] item, _ in
+                    let url: URL?
+                    if let value = item as? URL { url = value }
+                    else if let value = item as? Data { url = URL(dataRepresentation: value, relativeTo: nil) }
+                    else if let value = item as? String { url = URL(string: value) }
+                    else { url = nil }
+                    guard let url else { return }
+                    DispatchQueue.main.async { self?.addFiles([url]) }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                let name = provider.suggestedName
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { [weak self] data, _ in
+                    guard let data else { return }
+                    DispatchQueue.main.async { self?.addImageData(data, suggestedName: name) }
+                }
+            }
+        }
+        return true
     }
 }
 
@@ -189,8 +345,11 @@ struct ChatOverlay: View {
                     ResizeGrip().help("拖动以调整窗口大小").accessibilityLabel("调整窗口大小")
                 }
         }
-        .onAppear { composer.useSession(chat.currentSessionFile) }
+        .onAppear { composer.configure(root: chat.root); composer.useSession(chat.currentSessionFile) }
         .onChange(of: chat.currentSessionFile) { composer.useSession($0) }
+        .onDrop(of: [UTType.fileURL.identifier, UTType.image.identifier], isTargeted: $composer.dropTargeted) { providers in
+            composer.acceptDrop(providers)
+        }
     }
 
     private var titleActions: some View {
@@ -277,7 +436,10 @@ struct ChatOverlay: View {
                                         Label { Text(verbatim: quote).lineLimit(2) } icon: { Image(systemName: "quote.opening") }
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
-                                    MarkdownMessage(source: line.text, streaming: chat.streamingReplyID == line.id).equatable()
+                                    MessageContent(source: line.text, streaming: chat.streamingReplyID == line.id,
+                                                   onQuote: { composer.insertQuote($0) },
+                                                   onReference: { composer.addReferences([$0]); composer.requestFocus() })
+                                        .equatable()
                                         .transformAnchorPreference(key: UnreadEndAnchor.self, value: .bottom) { value, point in
                                             value = unreadEnd(for: line.unreadKey, at: point)
                                         }
@@ -326,27 +488,56 @@ struct ChatOverlay: View {
                         .buttonStyle(.plain).help("取消引用").accessibilityLabel("取消引用")
                 }.padding(.horizontal, 16).padding(.top, 4)
             }
-            HStack(spacing: 10) {
-                ComposerField(text: $composer.text, focused: $composer.inputFocused,
-                              placeholder: composer.replyingTo == nil ? chat.messagePlaceholder : "接着聊…", submit: send)
-                    .frame(maxWidth: .infinity)
-                switch chat.phase {
-                case .generating, .stopping:
-                    Button { chat.abort() } label: { Image(systemName: "stop.fill") }.disabled(chat.phase == .stopping).help("停止生成").accessibilityLabel("停止生成")
-                case .offline: Button("重连") { chat.connect() }
-                case .ready where chat.connectionNeedsReload: Button("重新连接") { chat.reloadAgent() }
-                default:
-                    Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }.disabled(!canSend).foregroundColor(canSend ? accent : .secondary).help("发送").accessibilityLabel("发送")
+            if let error = composer.attachmentError {
+                Text(error).font(.caption).foregroundColor(warning)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.top, 4)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                if !composer.attachments.isEmpty {
+                    ComposerAttachmentStrip(attachments: composer.attachments) { composer.removeAttachment($0) }
+                        .padding(.horizontal, 10).padding(.top, 8)
                 }
-            }.buttonStyle(.plain).padding(.horizontal, 12).frame(height: 42)
+                HStack(alignment: .bottom, spacing: 6) {
+                    Button { chooseFiles() } label: {
+                        Image(systemName: "paperclip").font(.system(size: 13, weight: .medium))
+                            .frame(width: 26, height: 26).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .help("引用文件或图片（也可以拖入，或输入 @ 搜索文件）")
+                    .accessibilityLabel("引用文件")
+                    ComposerField(text: $composer.text, focused: $composer.inputFocused,
+                                  placeholder: composer.replyingTo == nil ? chat.messagePlaceholder : "接着聊…",
+                                  submit: send,
+                                  mention: { composer.beginMention(at: $0.location) },
+                                  addFiles: { composer.addFiles($0) },
+                                  addImageData: { composer.addImageData($0) },
+                                  dragTarget: { composer.dropTargeted = $0 },
+                                  focusRequest: composer.focusRequest)
+                        .frame(maxWidth: .infinity)
+                    switch chat.phase {
+                    case .generating, .stopping:
+                        Button { chat.abort() } label: { Image(systemName: "stop.fill") }.disabled(chat.phase == .stopping).help("停止生成").accessibilityLabel("停止生成")
+                    case .offline: Button("重连") { chat.connect() }
+                    case .ready where chat.connectionNeedsReload: Button("重新连接") { chat.reloadAgent() }
+                    default:
+                        Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }.disabled(!canSend).foregroundColor(canSend ? accent : .secondary).help("发送").accessibilityLabel("发送")
+                    }
+                }
+                .buttonStyle(.plain).padding(.horizontal, 9).padding(.vertical, 7)
+            }
             .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
             .overlay {
                 RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(accent.opacity(composer.inputFocused ? 0.48 : 0), lineWidth: 1)
+                    .strokeBorder(composer.dropTargeted ? accent : accent.opacity(composer.inputFocused ? 0.48 : 0),
+                                  lineWidth: composer.dropTargeted ? 1.5 : 1)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
             .padding(10)
+            .popover(isPresented: mentionPresented, arrowEdge: .bottom) {
+                ReferencePicker(composer: composer, accent: accent) { chooseFiles(fromMention: true) }
+            }
             .onChange(of: chat.turnReasoning.isEmpty) { if $0 { composer.showReasoning = false } }
     }
 
@@ -382,7 +573,7 @@ struct ChatOverlay: View {
                                             .help("发送时仅引用这一句，不附带观察记录")
                                     }
                                 }.font(.caption2)
-                                MarkdownMessage(source: message.text).equatable()
+                                MessageContent(source: message.text).equatable()
                                     .transformAnchorPreference(key: UnreadEndAnchor.self, value: .bottom) { value, point in
                                         value = unreadEnd(for: message.id.uuidString, at: point)
                                     }
@@ -440,9 +631,40 @@ struct ChatOverlay: View {
         }
     }
 
-    private var canSend: Bool { chat.phase == .ready && !chat.connectionNeedsReload && !composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var mentionPresented: Binding<Bool> {
+        Binding(get: { composer.mentionLocation != nil },
+                set: { if !$0, composer.mentionLocation != nil { composer.mentionLocation = nil } })
+    }
+
+    private var canSend: Bool {
+        chat.phase == .ready && !chat.connectionNeedsReload
+            && (!composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !composer.attachments.isEmpty)
+    }
+
     private func send() {
-        guard canSend, chat.send(composer.text, replyingTo: composer.replyingTo) else { return }
-        composer.text = ""; composer.replyingTo = nil
+        let message = ChatAttachments.compose(text: composer.text, attachments: composer.attachments)
+        guard canSend, chat.send(message, replyingTo: composer.replyingTo) else { return }
+        composer.clearAfterSend()
+    }
+
+    private func chooseFiles(fromMention: Bool = false) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.prompt = "引用"
+        if let directory = composer.referenceDirectory { panel.directoryURL = directory }
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            let items = panel.urls.map { ChatAttachment(url: $0) }
+            if fromMention { composer.chooseReferences(items) }
+            else {
+                composer.addReferences(items)
+                composer.requestFocus()
+            }
+        } else if fromMention {
+            composer.cancelMention()
+        } else {
+            composer.requestFocus()
+        }
     }
 }

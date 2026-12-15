@@ -6,6 +6,7 @@ import BubbleDesktop
 struct MarkdownMessage: View, Equatable {
     let source: String
     var streaming = false
+    var onQuote: ((String) -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.source == rhs.source && lhs.streaming == rhs.streaming }
@@ -21,7 +22,8 @@ struct MarkdownMessage: View, Equatable {
                         switch groups[index][0].kind {
                         case .cell: table(groups[index])
                         case let .code(language): code(groups[index][0], language: language)
-                        default: SelectableMessageText(Self.prose(groups[index], color: colorScheme == .dark ? .darkAqua : .aqua))
+                        default: SelectableMessageText(Self.prose(groups[index], color: colorScheme == .dark ? .darkAqua : .aqua),
+                                                       onQuote: onQuote)
                         }
                     }
                 }
