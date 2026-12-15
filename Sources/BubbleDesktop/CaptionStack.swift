@@ -4,7 +4,36 @@ import ChatCore
 /// One clipped drawing surface in one nonactivating panel. No per-bubble window animations.
 @MainActor public final class CaptionStack: NSView {
     public override var isFlipped: Bool { true }
-    private struct Row { let key: BubbleFeed.Key; let text: NSAttributedString; let frame: CGRect; let alpha: Double }
+    private struct Row {
+        let key: BubbleFeed.Key
+        let text: NSAttributedString
+        let frame: CGRect
+        let alpha: Double
+        let arrival: BubbleArrival
+    }
+    struct BubbleArrival {
+        struct Ring {
+            let outset, alpha: CGFloat
+        }
+        var offset: CGFloat = 0
+        var rings: [Ring] = []
+        // The existing 12pt gutter stays clear of the neighbouring plate.
+        static let padding: CGFloat = 12
+        static func sample(age: TimeInterval?, flow: BubbleFlow) -> Self {
+            guard let age, age >= 0, age < 0.86 else { return Self() }
+            let t = min(1, age / 0.42)
+            // Quick lift with a small, damped overshoot, then stay still.
+            let offset = cos(t * 4.2) * pow(1 - t, 2) * (flow == .upward ? 6 : -6)
+            let rings: [Ring] = [0.0, 0.17].enumerated().compactMap { index, delay in
+                let progress = (age - delay) / 0.69
+                guard (0..<1).contains(progress) else { return nil }
+                let spread = 1 - pow(1 - progress, 1.8)
+                let opacity = min(1, progress / 0.13) * pow(1 - progress, 1.35)
+                return Ring(outset: 1.8 + 3.6 * spread, alpha: (index == 0 ? 0.74 : 0.48) * opacity)
+            }
+            return Self(offset: offset, rings: rings)
+        }
+    }
     private struct Typography: Equatable {
         let font, letterSpacing, lineSpacing, width: CGFloat
         let color: BubbleColor
@@ -33,6 +62,7 @@ import ChatCore
         min(row.frame.height / 2, (cache[row.key]?.typography.font ?? 24) * 0.62)
     }
     private var fill: NSColor = .black
+    private var rippleInk: NSColor = .controlAccentColor
     private func color(_ c: BubbleColor) -> NSColor { NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: c.alpha) }
     private let flags: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
     private let dx: CGFloat = 13, dy: CGFloat = 7
@@ -101,7 +131,8 @@ import ChatCore
     }
 
     /// Returns the one window's desktop frame. Rows use top-down local coordinates.
-    public func update(items: [BubbleFeed.Item], screen: CGRect, options o: BubbleOptions) -> CGRect {
+    public func update(items: [BubbleFeed.Item], screen: CGRect, options o: BubbleOptions,
+                       rippleTime: TimeInterval? = nil, rippleAccent: BubbleColor? = nil) -> CGRect {
         let autoWidth = min(max(380, screen.width * 0.42), 630) - 2 * dx
         let available = max(1, min(screen.width - 40 - 2 * dx, o.maxTextWidth ?? autoWidth))
         let typography = Typography(font: o.fontSize, letterSpacing: o.letterSpacing, lineSpacing: o.lineSpacing, width: available, color: o.textColor)
@@ -141,13 +172,22 @@ import ChatCore
         cache = nextCache
         let sizes = measures.map { CGSize(width: $0.size.width, height: min(maxHeight, $0.size.height)) }
         let world = BubbleLayout.frames(sizes: sizes, screen: screen, anchor: o.anchor, flow: o.flow)
-        let box = world.reduce(CGRect.null) { $0.union($1) }
-        guard !box.isNull else { rows = []; needsDisplay = true; return .zero }
+        let contentBox = world.reduce(CGRect.null) { $0.union($1) }
+        guard !contentBox.isNull else { rows = []; needsDisplay = true; return .zero }
+        // Reserve the halo margin throughout the visible lifetime so ending the effect
+        // never moves the panel, text anchors, or frosted-glass backing.
+        let padding = rippleTime == nil ? 0 : BubbleArrival.padding
+        let box = contentBox.insetBy(dx: -padding, dy: -padding)
         rows = items.indices.map { i in
-            let r = world[i]; let local = CGRect(x: r.minX - box.minX, y: box.maxY - r.maxY, width: r.width, height: r.height)
-            return Row(key: items[i].key, text: measures[i].attributed, frame: local, alpha: items[i].opacity)
+            let r = world[i]
+            let arrival = BubbleArrival.sample(age: rippleTime.map { $0 - items[i].appearedAt }, flow: o.flow)
+            let local = CGRect(x: r.minX - box.minX, y: box.maxY - r.maxY + arrival.offset, width: r.width, height: r.height)
+            return Row(key: items[i].key, text: measures[i].attributed, frame: local, alpha: items[i].opacity, arrival: arrival)
         }
-        fill = color(o.bezelColor); needsDisplay = true; return box
+        fill = color(o.bezelColor)
+        rippleInk = rippleAccent.map(color) ?? .controlAccentColor
+        needsDisplay = true
+        return box
     }
     private func draw(table: TableLayout, prefix: NSAttributedString, origin: CGPoint, in area: CGRect, context: CGContext) {
         for (index, cells) in table.rows.enumerated() {
@@ -182,6 +222,19 @@ import ChatCore
     public override func draw(_ dirtyRect: NSRect) {
         NSColor.clear.setFill(); dirtyRect.fill(using: .copy)
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        // Draw the ripples below every plate, so they never wash over adjacent text.
+        for row in rows where !row.arrival.rings.isEmpty && row.frame.insetBy(dx: -BubbleArrival.padding, dy: -BubbleArrival.padding).intersects(dirtyRect) {
+            ctx.saveGState()
+            let radius = cornerRadius(for: row)
+            for ring in row.arrival.rings where ring.alpha > 0 {
+                let rect = row.frame.insetBy(dx: -ring.outset, dy: -ring.outset)
+                let outline = NSBezierPath(roundedRect: rect, xRadius: radius + ring.outset, yRadius: radius + ring.outset)
+                outline.lineWidth = 1.5
+                rippleInk.withAlphaComponent(rippleInk.alphaComponent * ring.alpha * row.alpha).setStroke()
+                outline.stroke()
+            }
+            ctx.restoreGState()
+        }
         for row in rows where row.frame.intersects(dirtyRect) {
             ctx.saveGState(); defer { ctx.restoreGState() }
             ctx.setAlpha(row.alpha); ctx.beginTransparencyLayer(auxiliaryInfo: nil)

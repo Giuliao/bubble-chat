@@ -47,6 +47,8 @@ public struct BubbleOptions: Codable, Equatable {
     public var charactersPerSecond: Double = 32
     public var paragraphDelay: Double = 0
     public var fadeDuration: Double = 0.22
+    public var rippleOnArrival = true
+    public func showsArrivalRipple(reduceMotion: Bool) -> Bool { rippleOnArrival && !reduceMotion }
     public var bezelColor = BubbleColor(0, 0, 0, 0.84)
     public var textColor = BubbleColor(1, 1, 1)
     public func effectiveFadeDuration(reduceMotion: Bool) -> Double { reduceMotion ? 0 : min(2, max(0, fadeDuration)) }
@@ -70,6 +72,7 @@ public struct BubbleOptions: Codable, Equatable {
         charactersPerSecond = try c.decodeIfPresent(Double.self, forKey: .charactersPerSecond) ?? charactersPerSecond
         paragraphDelay = try c.decodeIfPresent(Double.self, forKey: .paragraphDelay) ?? paragraphDelay
         fadeDuration = try c.decodeIfPresent(Double.self, forKey: .fadeDuration) ?? fadeDuration
+        rippleOnArrival = try c.decodeIfPresent(Bool.self, forKey: .rippleOnArrival) ?? rippleOnArrival
         bezelColor = try c.decodeIfPresent(BubbleColor.self, forKey: .bezelColor) ?? bezelColor
         textColor = try c.decodeIfPresent(BubbleColor.self, forKey: .textColor) ?? textColor
         // Older versions always wrote both colors, even when the user never changed them.
@@ -123,6 +126,8 @@ public struct BubbleFeed {
     public struct Key: Hashable { public let message: UUID; public let index: Int }
     public struct Item {
         public let key: Key
+        /// Monotonic time the row first occupied a visible slot, not when its text arrived.
+        public fileprivate(set) var appearedAt: TimeInterval = 0
         public fileprivate(set) var opacity = 1.0
         public fileprivate(set) var text = "" // only the text already revealed on screen
         public fileprivate(set) var content: BubbleText
@@ -224,7 +229,7 @@ public struct BubbleFeed {
         // Keep the predecessor's completion time even after it has faded off screen.
         if !next.instant, let end = lastParagraphEnd, end.key.message == next.key.message,
            end.key.index + 1 == next.key.index, now < end.time + paragraphDelay { return }
-        var item = waiting.removeFirst(); item.tick(now, rate: rate, animate: animate)
+        var item = waiting.removeFirst(); item.appearedAt = now; item.tick(now, rate: rate, animate: animate)
         if !item.instant, let t = item.holdFrom { lastParagraphEnd = (item.key, t) }
         visible.append(item)
     }

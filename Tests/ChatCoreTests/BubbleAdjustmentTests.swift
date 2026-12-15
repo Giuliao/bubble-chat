@@ -7,12 +7,14 @@ struct BubbleAdjustmentTests {
         let v = try JSONDecoder().decode(BubbleOptions.self, from: Data(#"{"flow":"downward","fontSize":29,"seconds":12,"charactersPerSecond":40}"#.utf8))
         #expect(v.fontSize == 29 && v.seconds == 12 && v.charactersPerSecond == 40 && v.flow == .downward)
         #expect(v.paragraphDelay == 0 && v.fadeDuration == 0.22)
+        #expect(v.showsArrivalRipple(reduceMotion: false) && !v.showsArrivalRipple(reduceMotion: true))
         #expect(v.bezelColor == BubbleColor(0, 0, 0, 0.84) && v.textColor == BubbleColor(1, 1, 1))
     }
     @Test func customRGBAAndTimingsPersistAndClamp() throws {
         var v = BubbleOptions(); v.paragraphDelay = 3.4; v.fadeDuration = 1.22
         v.customBubbleColors = true
-        v.theme = .dark
+        v.theme = .dark; v.rippleOnArrival = false
+        #expect(!v.showsArrivalRipple(reduceMotion: false))
         v.bezelColor = BubbleColor(0.2, 0.6, 0.8, 0.42); v.textColor = BubbleColor(1, 0.4, 0.7, 0.75)
         let decoded = try JSONDecoder().decode(BubbleOptions.self, from: JSONEncoder().encode(v)); #expect(decoded.normalized == v)
         #expect(v.effectiveFadeDuration(reduceMotion: false) == 1.22 && v.effectiveFadeDuration(reduceMotion: true) == 0)

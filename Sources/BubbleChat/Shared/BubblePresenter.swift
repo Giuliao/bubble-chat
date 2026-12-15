@@ -125,8 +125,9 @@ final class BubblePresenter {
     }
     private func draw() {
         flush(); let opt = prefs.value.normalized
+        let now = clock
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        feed.advance(now: clock, seconds: opt.seconds, rate: opt.charactersPerSecond, animate: !reduceMotion, paragraphDelay: opt.paragraphDelay, fadeDuration: opt.effectiveFadeDuration(reduceMotion: reduceMotion))
+        feed.advance(now: now, seconds: opt.seconds, rate: opt.charactersPerSecond, animate: !reduceMotion, paragraphDelay: opt.paragraphDelay, fadeDuration: opt.effectiveFadeDuration(reduceMotion: reduceMotion))
         if !traced.isEmpty {
             let expired = traced.keys.filter { !feed.contains($0) }
             for id in expired {
@@ -148,7 +149,10 @@ final class BubblePresenter {
         // Hidden bubbles start no additional timer, and the next bubble uses the current appearance.
         let dark = panel.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let display = opt.forDisplay(systemDark: dark, reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
-        let frame = panel.stack.update(items: feed.visible, screen: area, options: display)
+        let useRipple = opt.showsArrivalRipple(reduceMotion: reduceMotion)
+        let themeIsDark = opt.theme == .dark || (opt.theme == .system && dark)
+        let frame = panel.stack.update(items: feed.visible, screen: area, options: display,
+                                       rippleTime: useRipple ? now : nil, rippleAccent: display.accent(dark: themeIsDark))
         if panel.frame != frame { panel.setFrame(frame, display: false, animate: false) }
         panel.updateGlass(enabled: display.bubbleFrostedGlass)
         if !panel.isVisible { panel.orderFrontRegardless() }

@@ -49,6 +49,8 @@ struct BubbleSettings: View {
                 LabeledContent("屏幕位置") { Picker("屏幕位置", selection: $prefs.value.anchor) { ForEach(BubbleAnchor.allCases, id: \.self) { Text($0.title).tag($0) } }.labelsHidden().frame(maxWidth: 155) }
                 LabeledContent("堆叠方向") { Picker("堆叠方向", selection: $prefs.value.flow) { Text("↑ 向上").tag(BubbleFlow.upward); Text("↓ 向下").tag(BubbleFlow.downward) }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 155) }
                 adjustment("打字速度", $prefs.value.charactersPerSecond, in: 8...80, step: 1, unit: "字/秒")
+                Toggle("入场涟漪", isOn: $prefs.value.rippleOnArrival)
+                    .help("新气泡轻轻浮起，向外荡开短暂波纹。开启系统的「减少动态效果」时不播放。")
             }
             case .timing:
             SettingsCard("显示时间", symbol: "timer") {
