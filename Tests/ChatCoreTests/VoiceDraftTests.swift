@@ -106,6 +106,59 @@ struct VoiceDraftTests {
         #expect(draft.bubbles == ["Turn right here"])
     }
 
+    @Test func phraseOnlyPartialCanArriveBeforeTheMeterNoticesResumedSpeech() {
+        var draft = VoiceDraft()
+        draft.observe(level: 0.4, at: 1)
+        draft.replace(with: "先记下第一段")
+        draft.observe(level: 0.02, at: 2.2)
+        draft.replace(with: "这是第二段")
+        #expect(draft.bubbles == ["先记下第一段", "这是第二段"])
+        // Late low-level samples must not reopen the same pause.
+        draft.observe(level: 0.02, at: 2.3)
+        draft.replace(with: "这是第二段，继续说")
+        #expect(draft.bubbles == ["先记下第一段", "这是第二段，继续说"])
+    }
+
+    @Test func finalOnlySuffixAndEnterUseTheSameDraftAsTheBubbles() {
+        var draft = VoiceDraft(), turn = VoiceTurn()
+        _ = turn.toggleRecording()
+        draft.observe(level: 0.4, at: 1)
+        draft.replace(with: "第一件事已经记下")
+        _ = turn.requestSend()
+        draft.markInputEnded(at: 3)
+        draft.replace(with: "另一件事也记下。", final: true, receivedAt: 5)
+        #expect(draft.bubbles == ["第一件事已经记下", "另一件事也记下。"])
+        #expect(turn.complete(draft.transcript) == .ready("第一件事已经记下 另一件事也记下。"))
+        #expect(turn.takeSendCandidate() == "第一件事已经记下 另一件事也记下。")
+    }
+
+    @Test func receivedTimeCatchesAPauseEvenWithoutASilentMeterSample() {
+        var draft = VoiceDraft()
+        draft.observe(level: 0.4, at: 1)
+        draft.replace(with: "先说第一句")
+        draft.replace(with: "再说第二句", receivedAt: 3)
+        #expect(draft.bubbles == ["先说第一句", "再说第二句"])
+    }
+
+    @Test func decoderLatencyAfterEnterDoesNotSplitAFinalCorrection() {
+        var draft = VoiceDraft()
+        draft.observe(level: 0.4, at: 1)
+        draft.replace(with: "书里有一行")
+        draft.markInputEnded(at: 1.2)
+        draft.replace(with: "书里有一行字。", final: true, receivedAt: 4)
+        #expect(draft.bubbles == ["书里有一行字。"])
+    }
+
+    @Test func timingPreservesAnIdenticalPhraseAcrossSeveralRecognitionWindows() {
+        var draft = VoiceDraft()
+        for start in [0.1, 2.0, 4.0] {
+            draft.replace(with: "收到。", segments: [.init(offset: 0, start: start, duration: 0.3)])
+        }
+        draft.replace(with: "收到！", segments: [.init(offset: 0, start: 4.0, duration: 0.4)], final: true)
+        #expect(draft.bubbles == ["收到。", "收到。", "收到！"])
+        #expect(draft.transcript == "收到。 收到。 收到！")
+    }
+
     @Test func displayBoundDoesNotTurnAnOverlongDraftIntoASendableMessage() {
         let long = String(repeating: "🫧", count: VoiceTurn.maxCharacters + 20)
         var draft = VoiceDraft(), turn = VoiceTurn()

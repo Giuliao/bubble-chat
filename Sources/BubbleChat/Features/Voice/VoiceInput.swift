@@ -191,7 +191,7 @@ import SwiftUI
                 self.hud.updateLevel(value)
             }, partial: { [weak self] snapshot in
                 guard let self, self.turn.phase == .recording || self.turn.phase == .processing else { return }
-                self.draft.replace(with: snapshot.text, segments: snapshot.segments)
+                self.draft.replace(with: snapshot.text, segments: snapshot.segments, receivedAt: ProcessInfo.processInfo.systemUptime)
                 self.hud.updateTranscript(self.draft.bubbles)
             }, diagnostic: { [log] domain, code in
                 log.note("voice speech_error domain=\(domain) code=\(code)")
@@ -208,6 +208,7 @@ import SwiftUI
         }
     }
     private func finish() {
+        draft.markInputEnded(at: ProcessInfo.processInfo.systemUptime)
         recognition.finishRecording()
         hud.setStage(turn.sendRequested ? "正在整理后发送…" : "正在转写…", hint: voiceKeyHint)
         after(8) { [weak self] in self?.failure(.timeout) }
@@ -217,7 +218,8 @@ import SwiftUI
         switch result {
         case let .failure(error): failure(error)
         case let .success(snapshot):
-            switch turn.complete(snapshot.text) {
+            draft.replace(with: snapshot.text, segments: snapshot.segments, final: true, receivedAt: ProcessInfo.processInfo.systemUptime)
+            switch turn.complete(draft.transcript) {
             case .ignored: break
             case .empty:
                 abandon(); notice("没有识别到文字", "请再按一次录音快捷键。", symbol: "mic.slash")
@@ -227,7 +229,6 @@ import SwiftUI
                 log.note("voice draft_ready")
                 if turn.sendRequested { sendDraft() }
                 else {
-                    draft.replace(with: snapshot.text, segments: snapshot.segments, final: true)
                     hud.updateTranscript(draft.bubbles)
                     hud.setStage("待发送", hint: voiceKeyHint)
                     after(30) { [weak self] in self?.abandon() }
