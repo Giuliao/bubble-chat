@@ -1,6 +1,6 @@
 import AppKit
 
-/// Two rising soap bubbles. The monochrome small-size variant follows the silhouette rather than shrinking the artwork.
+/// Two bubbles rise from small to large, matching the Dock artwork.
 @MainActor enum BubbleMark {
     private static let glyphSize = NSSize(width: 18, height: 18)
 
@@ -10,10 +10,10 @@ import AppKit
     private static func makeTemplate(drawShine: Bool) -> NSImage {
         let image = NSImage(size: glyphSize, flipped: false) { _ in
             NSColor.black.setStroke()
-            let main = NSBezierPath(ovalIn: NSRect(x: 1.4, y: 1.65, width: 11.2, height: 11.2))
-            main.lineWidth = 1.55; main.stroke()
-            let small = NSBezierPath(ovalIn: NSRect(x: 12.1, y: 12.25, width: 4.65, height: 4.65))
+            let small = NSBezierPath(ovalIn: NSRect(x: 1.05, y: 1.25, width: 5.8, height: 5.8))
             small.lineWidth = 1.4; small.stroke()
+            let large = NSBezierPath(ovalIn: NSRect(x: 6.7, y: 7.0, width: 10.1, height: 10.1))
+            large.lineWidth = 1.6; large.stroke()
             if drawShine { strokeShine(at: .zero, width: 1.25, color: .black) }
             return true
         }
@@ -24,8 +24,8 @@ import AppKit
     private static func strokeShine(at origin: NSPoint, width: CGFloat, color: NSColor) {
         func point(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: origin.x + x, y: origin.y + y) }
         let shine = NSBezierPath()
-        shine.move(to: point(3.95, 8.35))
-        shine.curve(to: point(6.05, 10.35), controlPoint1: point(4.2, 9.35), controlPoint2: point(5.05, 10.05))
+        shine.move(to: point(9.95, 13.05))
+        shine.curve(to: point(11.45, 14.5), controlPoint1: point(10.2, 13.8), controlPoint2: point(10.8, 14.3))
         shine.lineWidth = width; shine.lineCapStyle = .round
         color.setStroke(); shine.stroke()
     }
