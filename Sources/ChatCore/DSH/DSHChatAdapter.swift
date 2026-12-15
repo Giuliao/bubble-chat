@@ -110,7 +110,7 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
         notice = nil; progress = "等待 DeepSeek"; turnReasoning = ""
         submittedPrompt.send(message?.id)
         lines.append(ChatLine("user", text, quote: quote, sentAt: Date())); phase = .generating
-        request("session/prompt", ["sessionId": session, "prompt": [["type": "text", "text": ChatLine.userPrompt(text, quote: quote)]]], seconds: 900) { [weak self] result in
+        request("session/prompt", ["sessionId": session, "prompt": [["type": "text", "text": ChatLine.userPrompt(text, quote: quote)]]]) { [weak self] result in
             guard let self, !self.retired, self.generation == token else { return }
             guard let reply = try? result.get(), let reason = reply["stopReason"] as? String else {
                 self.discardReply(); self.fail(result.failureText ?? "DSH 没有确认本轮结果，未自动重发。"); return
@@ -178,7 +178,7 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
         guard child != nil else { completion(); return }
         exits.append(completion)
         if !retired, generation == nil, !managingDelivery, let session {
-            request("session/close", ["sessionId": session], seconds: 2) { [weak self] _ in self?.fail("DSH 连接已关闭。") }
+            request("session/close", ["sessionId": session]) { [weak self] _ in self?.fail("DSH 连接已关闭。") }
         } else { fail("DSH 连接已关闭。") }
     }
     private func fail(_ text: String) {
@@ -197,10 +197,23 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
         do { try child.send(value) { [weak self] _ in self?.fail("无法写入 DSH 连接。") } }
         catch { fail("无法写入 DSH 连接。") }
     }
-    private func request(_ method: String, _ args: Object, seconds: TimeInterval = 18, completion: @escaping (Result<Object, Error>) -> Void) {
+    /// Handshakes and teardown must not hang forever, but a generation turn can
+    /// legitimately run for many minutes (long tool runs, coding sessions). It is
+    /// supervised by the child process lifecycle and the user's stop button, so it
+    /// gets no wall-clock deadline that would cut it off mid-turn.
+    static func requestTimeout(for method: String) -> TimeInterval? {
+        switch method {
+        case "session/prompt": return nil
+        case "session/close": return 2
+        default: return 18
+        }
+    }
+
+    private func request(_ method: String, _ args: Object, completion: @escaping (Result<Object, Error>) -> Void) {
         guard child != nil, !retired else { completion(.failure(ChatFailure("DSH 未连接。"))); return }
         let id = UUID().uuidString; callbacks[id] = completion
-        write(["id": id, "method": method, "params": args]); deadline(id, seconds: seconds)
+        write(["id": id, "method": method, "params": args])
+        if let seconds = Self.requestTimeout(for: method) { deadline(id, seconds: seconds) }
     }
     private func deadline(_ id: String, seconds: TimeInterval) {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in

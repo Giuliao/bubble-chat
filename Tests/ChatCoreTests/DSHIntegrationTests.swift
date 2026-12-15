@@ -27,6 +27,13 @@ import Testing
         #expect(!DSHRuntime.hasSavedKey(at: root))
     }
 
+    @Test func generationPromptsAreNotCutByARequestDeadline() {
+        #expect(DSHChatAdapter.requestTimeout(for: "session/prompt") == nil)
+        #expect(DSHChatAdapter.requestTimeout(for: "initialize") == 18)
+        #expect(DSHChatAdapter.requestTimeout(for: "session/new") == 18)
+        #expect(DSHChatAdapter.requestTimeout(for: "session/close") == 2)
+    }
+
     @Test func resolvesSystemDSHAndDoesNotFallBackFromInvalidOverride() throws {
         let fm = FileManager.default
         let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
