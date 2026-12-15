@@ -18,6 +18,7 @@ import Testing
         #expect(catalog.current == ["deepseek-official", "same-id"])
         #expect(catalog.choices(for: .traex) == [.init(id: "same-id", name: "TraeX")])
         #expect(catalog.choices(for: .official) == [.init(id: "same-id", name: "Official")])
+        #expect(catalog.providers.map(\.id) == [.official, .traex])
     }
 
     private func wait(_ label: String, chat: ChatSession? = nil, until condition: () -> Bool) async throws {

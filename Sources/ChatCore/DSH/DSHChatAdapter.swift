@@ -30,8 +30,8 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
     }
 
     func changesModelRoute(to attempted: DSHChatAdapter) -> Bool { provider != attempted.provider || model != attempted.model }
-    private var model: String? { provider == .traex ? configuration.dshTraexModel : (configuration.dshModel ?? DSHRuntime.defaultModel) }
-    private var catalogResult: ((Result<[DSHModelOption], Error>) -> Void)?
+    private var model: String? { configuration.selectedDSHModel }
+    private var catalogResult: ((Result<[DSHProviderOption], Error>) -> Void)?
     private var afterTraexMount: (() -> Void)?
     static let traexCatalogFailure = "无法获取 TraeX 模型。请确认 DSH Desktop 的 TraeX 仍已登录并可使用，且本机能访问 TraeX，再刷新模型。"
 
@@ -44,13 +44,13 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
 
     func open(_ file: URL) throws { try openConnection(catalog: false) }
 
-    func loadCatalog(_ completion: @escaping (Result<[DSHModelOption], Error>) -> Void) {
+    func loadCatalog(_ completion: @escaping (Result<[DSHProviderOption], Error>) -> Void) {
         catalogResult = completion
         do { try openConnection(catalog: true) }
         catch { finishCatalog(.failure(error)) }
     }
 
-    private func finishCatalog(_ result: Result<[DSHModelOption], Error>) {
+    private func finishCatalog(_ result: Result<[DSHProviderOption], Error>) {
         guard let completion = catalogResult else { return }
         catalogResult = nil
         close { [self] in _ = self } // Keep the probe alive until the child and its scratch directory are gone.
@@ -83,11 +83,11 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
             let cwd = process.currentDirectoryURL?.path ?? dir.path
             let initialize: () -> Void = { [weak self] in self?.initializeACP(cwd: cwd, catalog: catalog) }
             // ACP can answer initialize before asynchronous plugins finish mounting.
-            if provider == .traex {
+            if catalog || provider == .traex {
                 afterTraexMount = initialize
                 DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
                     guard let self, self.afterTraexMount != nil else { return }
-                    self.fail("系统 dsh 未确认 TraeX 插件已加载。请检查版本后重试。")
+                    self.fail("系统 dsh 未完成提供方初始化。请检查版本后重试。")
                 }
             } else { initialize() }
         } catch { try? FileManager.default.removeItem(at: dir); throw error }
@@ -111,12 +111,11 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
                     guard options.current == [DSHProvider.official.rawValue, DSHRuntime.defaultModel] else {
                         self.fail("DSH 未返回兼容的模型目录。"); return
                     }
-                    let choices = options.choices(for: self.provider)
-                    self.finishCatalog(choices.isEmpty ? .failure(ChatFailure(Self.traexCatalogFailure)) : .success(choices))
+                    self.finishCatalog(.success(options.providers))
                     return
                 }
                 guard let model = self.model, options.current == [self.provider.rawValue, model],
-                      self.provider != .traex || options.choices(for: .traex).contains(where: { $0.id == model }) else {
+                      self.provider == .official || options.choices(for: self.provider).contains(where: { $0.id == model }) else {
                     self.fail("DSH 未确认所选\(self.provider.chatName)模型，未同步会话。请检查模型或配置。"); return
                 }
                 self.phase = .ready

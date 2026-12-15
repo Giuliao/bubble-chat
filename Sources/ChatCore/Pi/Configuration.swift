@@ -16,6 +16,9 @@ public struct Configuration: Decodable, Equatable {
     public var dshModel: String?
     public var dshProvider: DSHProvider?
     public var dshTraexModel: String?
+    public var dshDiscoveredModel: String?
+    public var mcodePath: String?
+    public var mcodePermission: AgentPermission?
     public var dshPermission: AgentPermission?
     public var piPath: String?
     public var model: String?
@@ -24,6 +27,18 @@ public struct Configuration: Decodable, Equatable {
     public var loadPiExtensions: Bool?
     public var piPermission: AgentPermission?
     public var codexPermission: AgentPermission?
+
+    var selectedDSHModel: String? {
+        switch dshProvider ?? .official {
+        case .official: return dshModel ?? DSHRuntime.defaultModel
+        case .traex: return dshTraexModel
+        default: return dshDiscoveredModel
+        }
+    }
+
+    static func read(at root: URL) throws -> Configuration {
+        try JSONDecoder().decode(Self.self, from: Data(contentsOf: root.appendingPathComponent("app.json")))
+    }
 
     public static func prepare(at root: URL) throws -> Configuration {
         let fs = FileManager.default
@@ -46,7 +61,8 @@ public struct Configuration: Decodable, Equatable {
         for (key, text) in [("piPath", piPath), ("piAgentDir", piAgentDir), ("model", model), ("codexPath", codexPath), ("codexModel", codexModel), ("codexHome", codexHome),
                             ("piPermission", piPermission?.rawValue), ("codexPermission", codexPermission?.rawValue),
                             ("dshPath", dshPath), ("dshModel", dshModel), ("dshProvider", dshProvider?.rawValue),
-                            ("dshTraexModel", dshTraexModel), ("dshPermission", dshPermission?.rawValue)] {
+                            ("dshTraexModel", dshTraexModel), ("dshDiscoveredModel", dshDiscoveredModel), ("dshPermission", dshPermission?.rawValue),
+                            ("mcodePath", mcodePath), ("mcodePermission", mcodePermission?.rawValue)] {
             let v = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if v.isEmpty { json.removeValue(forKey: key) } else { json[key] = v }
         }
@@ -74,21 +90,13 @@ public struct Configuration: Decodable, Equatable {
     }
 
     func launch(root: URL, environment: [String: String], isolatedAdvice: Bool = false, sessionFile: URL?, bridgeToken: String?) throws -> Process {
-        let fs = FileManager.default, home = fs.homeDirectoryForCurrentUser.path
+        let fs = FileManager.default
         var env = environment
-        var dirs = (env["PATH"] ?? "").split(separator: ":").map(String.init).filter { $0.hasPrefix("/") }
-        dirs += [home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
-        let candidates: [String]
-        if let value = piPath, !value.isEmpty {
-            let path = (value as NSString).expandingTildeInPath
-            guard path.hasPrefix("/") else { throw ChatFailure("app.json 的 piPath 需要是绝对路径。") }
-            candidates = [path]
-            dirs.insert((path as NSString).deletingLastPathComponent, at: 0)
-        } else { candidates = dirs.map { $0 + "/pi" } }
-        guard let exe = candidates.first(where: { path in
-            var isDir: ObjCBool = false
-            return fs.fileExists(atPath: path, isDirectory: &isDir) && !isDir.boolValue && fs.isExecutableFile(atPath: path)
-        }) else { throw ChatFailure("找不到 pi。请先安装 Pi CLI，或在 app.json 的 piPath 填写可执行文件的绝对路径，再点重连。") }
+        var dirs = AgentExecutable.directories(environment)
+        guard let executable = AgentExecutable.locate("pi", override: piPath, environment: environment) else {
+            throw ChatFailure("找不到 Pi CLI。请安装 Pi 或在「Agent 连接」指定可执行文件路径。")
+        }
+        if piPath != nil { dirs.insert(executable.deletingLastPathComponent().path, at: 0) }
         env["PATH"] = dirs.joined(separator: ":")
         if let value = piAgentDir, !value.isEmpty {
             let path = (value as NSString).expandingTildeInPath
@@ -101,7 +109,7 @@ public struct Configuration: Decodable, Equatable {
         env["PI_CODING_AGENT_SESSION_DIR"] = root.appendingPathComponent("sessions").path
         let proc = Process()
         proc.environment = env
-        proc.executableURL = URL(fileURLWithPath: exe)
+        proc.executableURL = executable
         proc.currentDirectoryURL = root.appendingPathComponent("workspace", isDirectory: true)
         let primary = !isolatedAdvice && bridgeToken != nil
         proc.arguments = ["--mode", "rpc"]

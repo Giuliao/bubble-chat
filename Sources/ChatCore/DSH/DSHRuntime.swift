@@ -68,33 +68,41 @@ public enum DSHRuntime {
                        background: Bool = false, catalog: Bool = false) throws -> Process {
         let homeDirectory = environment["HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
             ?? FileManager.default.homeDirectoryForCurrentUser
-        let executable = try resolveExecutable(config.dshPath, environment: environment, homeDirectory: homeDirectory)
+        guard let executable = AgentExecutable.locate("dsh", override: config.dshPath, environment: environment) else {
+            throw ChatFailure("未找到可执行的 dsh。请在「Agent 连接」检查路径或安装情况。")
+        }
         guard let bridge = Bundle.main.url(forResource: "bubble-dsh", withExtension: "mjs")
             ?? Bundle.module.url(forResource: "bubble-dsh", withExtension: "mjs") else { throw ChatFailure("应用缺少 DSH 桥接资源。") }
         try makePrivate(home(root))
         let cwd = (background || catalog) ? mailbox.appendingPathComponent("workspace", isDirectory: true) : root.appendingPathComponent("dsh-workspace", isDirectory: true)
         try makePrivate(cwd)
         let provider = config.dshProvider ?? .official
-        let model = provider == .traex ? config.dshTraexModel : (config.dshModel ?? defaultModel)
-        if !catalog && model == nil { throw ChatFailure("请在「Agent 连接」选择一个 TraeX 模型。") }
+        let model = config.selectedDSHModel
+        if !catalog && model == nil { throw ChatFailure("请在「Agent 连接」选择一个 DSH 模型。") }
         let hasKey = provider == .official && hasSavedKey(at: root)
         let customEndpoint = !hasKey && ["DEEPSEEK_BASE_URL", "DEEPSEEK_SEARCH_BASE_URL"].contains { !(environment[$0] ?? "").isEmpty }
         let terminalHome = environment["DSH_HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
             ?? homeDirectory.appendingPathComponent(".dsh", isDirectory: true)
         let store = terminalHome.appendingPathComponent(".credentials.yaml").path
         let cliEntry = executable.resolvingSymlinksInPath().path
-        let credentialFile = (customEndpoint || provider == .traex)
+        let credentialFile = (customEndpoint || provider != .official || catalog)
             ? mailbox.appendingPathComponent("ambient-credentials.json") : credentials(root)
         var bridgeConfig: Object = ["directory": mailbox.path, "background": background || catalog]
-        if provider == .traex {
-            let package = terminalHome.appendingPathComponent("profiles/desktop/node_modules/@bytedance-dev/dsh-provider-traex", isDirectory: true)
-            guard FileManager.default.fileExists(atPath: package.appendingPathComponent("package.json").path) else {
-                throw ChatFailure("未找到 DSH Desktop 的 TraeX 插件。请在使用同一 DSH_HOME 的 Desktop 中启用 TraeX，再刷新模型。")
+        let package = terminalHome.appendingPathComponent("profiles/desktop/node_modules/@bytedance-dev/dsh-provider-traex", isDirectory: true)
+        let hasTraex = FileManager.default.fileExists(atPath: package.appendingPathComponent("package.json").path)
+        if provider == .traex && !catalog && !hasTraex {
+            throw ChatFailure("未找到 DSH Desktop 的 TraeX 插件。请在 Desktop 中启用 TraeX，再刷新提供方。")
+        }
+        if catalog || provider == .traex {
+            bridgeConfig["announceReady"] = true
+            bridgeConfig["optionalTraex"] = catalog
+            if hasTraex {
+                bridgeConfig["traexPackage"] = package.resolvingSymlinksInPath().path
+                bridgeConfig["traexCredentials"] = store
+                bridgeConfig["cliEntry"] = cliEntry
             }
-            bridgeConfig["traexPackage"] = package.resolvingSymlinksInPath().path
-            bridgeConfig["traexCredentials"] = store
-            bridgeConfig["cliEntry"] = cliEntry
-        } else if !hasKey && !customEndpoint {
+        }
+        if provider == .official && !hasKey && !customEndpoint && !catalog {
             bridgeConfig["terminalCredentials"] = store
             bridgeConfig["cliEntry"] = cliEntry
         }
@@ -118,6 +126,7 @@ public enum DSHRuntime {
         let patchURL = mailbox.appendingPathComponent("overlay.yml")
         try JSONSerialization.data(withJSONObject: patch).write(to: patchURL, options: .withoutOverwriting)
         var env = environment.filter { !$0.key.hasPrefix("DSH_") && !$0.key.hasPrefix("NODE_") }
+        if provider != .official || catalog { env.removeValue(forKey: "DEEPSEEK_API_KEY") }
         env["PATH"] = path(environment)
         env["DSH_HOME"] = home(root).path
         // Reused and app-stored keys are for the official endpoints only, even if an app .env specifies another URL.

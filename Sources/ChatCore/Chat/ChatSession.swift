@@ -8,7 +8,16 @@ public final class ChatSession: ChatAdapterState {
     private let environment: [String: String]
     private let registry: AgentRegistry
     public var availableAgents: [AgentRegistration] { registry.backends }
-    public var agentName: String { (active as? DSHChatAdapter)?.provider.chatName ?? registry.backends.first(where: { $0.id == agentID })?.name ?? agentID }
+    private var installedAgents: [AgentRegistration] {
+        let configuration = try? Configuration.read(at: root)
+        return registry.backends.filter { $0.executable == nil || $0.executable?(configuration, environment) != nil }
+    }
+    public func isAgentInstalled(_ id: String) -> Bool { installedAgents.contains { $0.id == id } }
+    private var preferredInstalledID: String {
+        let installed = installedAgents
+        return installed.first(where: { $0.id == registry.defaultID })?.id ?? installed.first?.id ?? ""
+    }
+    public var agentName: String { (active as? DSHChatAdapter)?.provider.chatName ?? registry.backends.first(where: { $0.id == agentID })?.name ?? (agentID.isEmpty ? "未连接" : agentID) }
     public var messagePlaceholder: String { "给 \(agentName.isEmpty ? "Agent" : agentName) 发消息…" }
     let committedRouteChanged = PassthroughSubject<Void, Never>()
     public var canUseConnectedRoute: Bool { !connectionNeedsReload || retainsPreviousDSHRoute }
@@ -17,14 +26,24 @@ public final class ChatSession: ChatAdapterState {
     public let removedSession = PassthroughSubject<String, Never>()
     public var archive: SessionArchive { SessionArchive(root: root) }
 
-    /// Discover the account's TraeX models without opening or synchronizing the active conversation.
-    @discardableResult public func discoverTraexModels(dshPath: String?, completion: @escaping (Result<[DSHModelOption], Error>) -> Void) throws -> () -> Void {
+    /// Read provider groups from a disposable ACP session, without sending a prompt or importing history.
+    @discardableResult public func discoverDSHProviders(dshPath: String?, completion: @escaping (Result<[DSHProviderOption], Error>) -> Void) throws -> () -> Void {
         var configuration = try Configuration.prepare(at: root)
         configuration.dshPath = dshPath
-        configuration.dshProvider = .traex
+        configuration.dshProvider = .official
         let probe = try DSHChatAdapter(root: root, environment: environment, configuration: configuration)
         probe.loadCatalog(completion)
         return { probe.close {} }
+    }
+    @discardableResult public func discoverTraexModels(dshPath: String?, completion: @escaping (Result<[DSHModelOption], Error>) -> Void) throws -> () -> Void {
+        try discoverDSHProviders(dshPath: dshPath) { result in
+            completion(result.flatMap { providers in
+                guard let traex = providers.first(where: { $0.id == .traex }) else {
+                    return .failure(ChatFailure(DSHChatAdapter.traexCatalogFailure))
+                }
+                return .success(traex.models)
+            })
+        }
     }
     public func backgroundAgent(timeout: TimeInterval = 20, output: BackgroundAgent.Output = .shortLine) -> BackgroundAgent {
         BackgroundAgent(chat: self, timeout: timeout, output: output) { [weak self] in
@@ -90,10 +109,11 @@ public final class ChatSession: ChatAdapterState {
     public init(root: URL = Configuration.defaultRoot, environment: [String: String] = ProcessInfo.processInfo.environment,
                 registry: AgentRegistry = .standard) {
         self.root = root; self.environment = environment; self.registry = registry
-        agentID = registry.defaultID
+        agentID = ""
         super.init()
+        agentID = preferredInstalledID
         if let data = try? Data(contentsOf: root.appendingPathComponent("agent-selection.json")),
-           let id = try? JSONDecoder().decode(String.self, from: data), registry.backends.contains(where: { $0.id == id }) {
+           let id = try? JSONDecoder().decode(String.self, from: data), isAgentInstalled(id) {
             agentID = id
         }
     }
@@ -102,8 +122,10 @@ public final class ChatSession: ChatAdapterState {
         guard phase == .offline, candidate == nil, !ending else { return }
         do {
             _ = try Configuration.prepare(at: root)
+            let target = isAgentInstalled(agentID) ? agentID : preferredInstalledID
+            guard !target.isEmpty else { notice = "未检测到受支持的 Agent CLI。请先安装，或在「Agent 连接」填写可执行文件路径。"; return }
             let file = try archive.savedActive() ?? archive.list().first?.file ?? archive.makeEmpty()
-            select(agentID, file: file)
+            select(target, file: file)
         } catch { notice = error.localizedDescription }
     }
 

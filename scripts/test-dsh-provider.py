@@ -43,9 +43,20 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         with (root / 'requests.jsonl').open('a') as record:
             record.write(json.dumps(body, ensure_ascii=False) + '\n')
-        blocks = [block for item in body['messages'] for block in item['content']]
+        if body.get('stream') is False or 'stream' not in body:
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(json.dumps({'id': 'msg_fixture', 'type': 'message', 'role': 'assistant',
+                'model': body.get('model', 'fixture'), 'content': [{'type': 'text', 'text': '回环测试回复'}],
+                'stop_reason': 'end_turn', 'stop_sequence': None, 'usage': {'input_tokens': 10, 'output_tokens': 4}}).encode())
+            return
+        def content(item):
+            value = item['content']
+            return [{'type': 'text', 'text': value}] if isinstance(value, str) else value
+        blocks = [block for item in body['messages'] for block in content(item)]
         prompts = [block.get('text', '') for item in body['messages'] if item['role'] == 'user'
-                   for block in item['content'] if block.get('text') and not block['text'].startswith('<system-reminder>')]
+                   for block in content(item) if block.get('text') and not block['text'].startswith('<system-reminder>')]
         last = prompts[-1] if prompts else ''
         tool_id = 'toolu_fixture_allow' if last == 'fixture-approval-allow' else 'toolu_fixture_deny'
         tool_result = any(block.get('tool_use_id') == tool_id for block in blocks)

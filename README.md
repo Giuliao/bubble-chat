@@ -126,34 +126,40 @@ open dist/BubbleChat.app
 
 ## 切换聊天后端
 
-「设置 → Agent 连接」选择 Pi、Codex 或 DeepSeek，再点「切换后端」。Pi 仍是默认后端。安装 Codex CLI 后，点 Codex 区的「启用专用配置并登录…」即可由应用创建并保存专用目录、检查登录，并在需要时打开默认浏览器授权。页面显示「专用配置已登录」后，再点「切换后端」。已有专用配置可直接点「在浏览器登录…」或检查状态；登录不会自动切换后端，也不会触发聊天请求。授权由 Codex CLI 完成，文件凭据由 CLI 保存在 `~/.config/bubble-chat/codex-profile`，不改动终端的配置、MCP 或登录。
+「设置 → Agent 连接」可以选择已安装的 Pi、Codex、DeepSeek 或 MiniMax MCode。启动时保留上次仍可用的 CLI；未保存或已卸载时，按列表顺序选第一个已安装项。不探测登录状态、不安装 CLI。手动选择后点「切换后端」。
+
+安装 Codex CLI 后，点 Codex 区的「启用专用配置并登录…」即可由应用创建并保存专用目录、检查登录，并在需要时打开默认浏览器授权。页面显示「专用配置已登录」后，再点「切换后端」。已有专用配置可直接点「在浏览器登录…」或检查状态；登录不会自动切换后端，也不会触发聊天请求。授权由 Codex CLI 完成，文件凭据由 CLI 保存在 `~/.config/bubble-chat/codex-profile`，不改动终端的配置、MCP 或登录。
 
 「高级设置」可指定 `codexPath`、`codexHome`、`codexModel`。自定义配置目录可继续使用，留空时仍由 Codex CLI 自行解析。专用登录入口不会向自定义目录写入凭据；专用目录可添加自己的模型、网络搜索或 MCP 配置，应用不会覆盖。
 
-「设置 → Agent 连接」可以分别配置 Pi、Codex 和 DeepSeek。改动校验通过后自动保存；当前后端空闲时会自动重连，正在回复则等本轮结束。重连保留当前会话和草稿，不重发消息。
+「设置 → Agent 连接」可以分别配置四个后端。改动校验通过后自动保存；当前后端空闲时会自动重连，正在回复则等本轮结束。重连保留当前会话和草稿，不重发消息。
 
 - **常规审批（默认）**：Codex 采用自己的工作区沙箱和按需审批，在聊天窗口展示命令、变更或额外权限请求；Pi 没有同等的系统沙箱，应用通过 Pi 扩展逐次确认模型工具调用。对受信任的第三方 Pi 扩展，扩展自身代码不受该审批限制。
 - **完全访问**：Codex 使用原生无沙箱、不请求提权审批的模式，Pi 跳过 Bubble Chat 的逐次工具审批。操作仍受当前 macOS 用户权限以及 CLI、服务端自身政策约束。不会更改终端的 CLI 配置。
 
 网页搜索由所用 CLI、模型和配置决定。Pi 支持其已配置的内置 MCP；第三方扩展按显式开关加载。审批请求不写入统一聊天记录；不支持的交互类型不会自动确认。权限设置只用于主动聊天（文字与语音），不开放 RSS、天气和随口聊等后台进程的工具。
 
-切换保留当前会话 ID、草稿和未读引用；只同步当前会话中的聊天正文及已入会话的推送，不导入其他历史会话、RSS 原文或后台观察记录。长对话超过同步限制时拒绝，不截断本地记录。切换本身不启动模型轮次；下一次发消息时，对话上下文由所选后端交给其模型服务。RSS、主动提醒、随口聊、选中文字和诊断自检跟随当前后端，各自使用独立请求，不读取聊天历史；切换成功时取消旧后端未完成的请求，不回退到 Pi。
+切换保留当前会话 ID、草稿和未读引用；只同步当前会话中的聊天正文及已入会话的推送，不导入其他历史会话、RSS 原文或后台观察记录。长对话超过同步限制时拒绝，不截断本地记录。切换本身不启动模型轮次；下一次发消息时，对话上下文由所选后端交给其模型服务。RSS、主动提醒、随口聊、选中文字和诊断自检跟随当前后端，支持后台请求的后端使用独立会话，不读取聊天历史；切换成功时取消旧后端未完成的请求，不回退到 Pi。
 
 ### DeepSeek Harness
 
 在「设置 → Agent 连接」选择 **DeepSeek**。应用只复用本机已安装的 `dsh`：优先使用高级设置里的可执行文件路径，留空则从 `PATH`、`~/.local/bin` 和 macOS 常见安装位置查找。找不到或 ACP 不兼容时直接报错，不会自动安装、降级或切换后端。已验证官方 `@deepseek-ai/dsh@0.3.0-rc.1`，Node.js 要求以所装 CLI 为准。直接点「切换后端」即可。应用继续隔离会话和配置，默认只读复用终端 DSH 凭据文件中的 `DEEPSEEK_API_KEY`，不复制或修改终端凭据，也不复用网页登录令牌。保存凭据与切换都不会发送测试消息；实际认证由 DSH 在发送时完成。
 
-在 DeepSeek Harness 卡片中把「模型提供方」切到 **TraeX**，从动态目录选模型。如果当前已连接 DSH，会在空闲时自动尝试切换；使用 Pi 或 Codex 时则需点「切换后端」。只浏览目录不会发出聊天请求，也不会导入历史。TraeX 复用同一 DSH_HOME 下 Desktop 已安装的插件及有效授权，不需要 DeepSeek API Key，不导入 Desktop 的配置、会话或其他凭据。Bubble 不刷新或改写 Desktop 的授权；授权过期时请在 Desktop 中成功使用 TraeX 或重新登录，然后返回 Bubble 刷新模型。
+打开 Agent 连接时，从独立的 DSH ACP 会话读取提供方及模型目录；可手动点「刷新提供方」。安装的 TraeX 插件能返回账号模型时，列表才新增 **TraeX**；已保存的提供方会保留并标注检测状态，不会因一次目录失败而自动换模型。只读发现 Bubble 的 ACP 环境可用的提供方，不导入 Desktop 其他插件。选中 TraeX 后，从动态目录选模型。如果当前已连接 DSH，会在空闲时自动尝试切换；使用 Pi 或 Codex 时则需点「切换后端」。只浏览目录不会发出聊天请求，也不会导入历史。TraeX 复用同一 DSH_HOME 下 Desktop 已安装的插件及有效授权，不需要 DeepSeek API Key，不导入 Desktop 的配置、会话或其他凭据。Bubble 不刷新或改写 Desktop 的授权；授权过期时请在 Desktop 中成功使用 TraeX 或重新登录，然后返回 Bubble 刷新模型。
 
 - DeepSeek 官方提供方可选的应用专用 Key 优先于终端凭据，与 `app.json` 分开保存在 `dsh-profile` 的仅本机用户可读文件中，不传到命令行参数。终端仅配置过网页登录、未保存 API Key，且应用未继承 `DEEPSEEK_API_KEY` 时，需使用可用的 API Key。完全访问下，Agent 工具与用户账号同权，不应把文件权限视作对 Agent 的独立隔离。
 - DSH 支持独立模型设置（默认 `deepseek-flash`）和权限设置。常规审批使用原生 `workspace-write`；只有 ACP 给出可供核对的具体工具调用时才展示一次性审批。完全访问使用 DSH 的 `danger-full-access`。改动会自动保存，并在空闲时生效。
 - 打开的主会话以 Bubble 的统一聊天记录为准，其他历史会话不做批量导入。切换、重连或重开时，从当前会话的完整正文创建新的 DSH 原生会话。不会重放工具或自动压缩历史；超过导入上限时不切换。DSH 的原生工具执行状态只用于当前连接，不随聊天正文迁移。
 - DSH 通过 ACP 标准输入输出接收聊天、取消和审批。标题栏区分等待、思考、工具与回复阶段；后端提供推理文字时可在聊天窗口展开本轮思考。Bubble Chat 不将它写入统一聊天记录、不跨后端迁移，也不显示为桌面气泡。ACP 已提交的正文块接入现有气泡打字效果，不是逐 token 流式。生成轮次不设客户端总时长上限，长时间的工具执行或编码不会在固定分钟数后被断开；需要中止时使用停止按钮，取消确认超时或子进程退出才会结束连接。后台请求不继承主聊天的完全访问权限；已写入聊天的推送仍跟随当前会话。
 
+### MiniMax MCode
+
+使用系统已安装的 `mcode acp`，沿用 CLI 的模型和认证设置；若采用 Token Plan 且尚未登录，先在终端运行 `mcode login`。首次发送时附带当前 Bubble 会话的完整角色标记历史，不重放工具。常规审批和完全访问由 ACP 在当前进程中确认；不支持的交互不会自动同意。当前不为 MCode 启用后台独立模型请求：尚未使用能验证为无工具模式的入口，不会回退到其他 CLI。
+
 ## 进程与协议
 
 - `ChatSession` 负责本地会话、同步事务、统一事件；`Agents/ChatAdapter.swift` 定义主接口与可选的历史/推送能力，通过 `AgentRegistry` 注册，不在 UI 或状态机硬编码后端分流。新增后端时实现适配器，注册构造入口，提交对应协议测试。
-- 三种 CLI 均由 `Process` 直接启动，用 stdin/stdout 的 JSONL 通信，不拼接 shell 命令或开放监听端口。Pi 使用 `--mode rpc`，校验原生历史前缀后追加；Codex 使用 App Server 和临时线程；DSH 使用 `--profile acp` 和专用会话桥接。Codex、DSH 的连接会话从本地记录重建，不在同一会话重试结果不明的导入。
+- 四种 CLI 均由 `Process` 直接启动，用 stdin/stdout 的 JSONL 通信，不拼接 shell 命令或开放监听端口。Pi 使用 `--mode rpc`，校验原生历史前缀后追加；Codex 使用 App Server 和临时线程；DSH 使用 `--profile acp` 和专用会话桥接，MCode 使用 `mcode acp`。Codex、DSH 的连接会话从本地记录重建，不在同一会话重试结果不明的导入。
 - Pi 的原文件保留在 `sessions/`。已打开会话的完整记录额外保存在 `transcripts/`，后端选择保存在 `agent-selection.json`；历史浏览不调用模型。应用退出先关闭 stdin，必要时仅终止自己启动的子进程。
 
 ## 验证
@@ -165,6 +171,7 @@ BUBBLE_TEST_DSH="$(command -v dsh)" sh scripts/test.sh --filter DSHIntegrationTe
 BUBBLE_TEST_DSH="$(command -v dsh)" \
   BUBBLE_TEST_TRAEX="$HOME/.dsh/profiles/desktop/node_modules/@bytedance-dev/dsh-provider-traex" \
   sh scripts/test.sh --filter TraexIntegrationTests
+BUBBLE_TEST_MCODE="$(command -v mcode)" sh scripts/test.sh --filter MCodeIntegrationTests
 ```
 
 普通回归包含模拟第三适配器和 Codex JSONL 替身。设置环境变量后，另用真实 Pi 对接本地模型替身，验证 Pi → Codex 替身 → Pi 的回切和恢复；用真实 Codex 0.172.0 与临时配置验证握手、权限检查和导入，不启动模型轮次。真实 DSH 测试连接回环模型，核验完整角色与正文、原生权限、取消和推送去重。测试不需要真实凭据，不写入用户的聊天目录。测试机需有 `/usr/bin/python3`；运行 App 本身不需要 Python。

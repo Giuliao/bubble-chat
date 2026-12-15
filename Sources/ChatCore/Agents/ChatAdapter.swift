@@ -62,6 +62,7 @@ public struct AgentRegistration {
     public let id: String
     public let name: String
     public let make: (URL, [String: String]) throws -> any ChatAdapter
+    var executable: ((Configuration?, [String: String]) -> URL?)?
     let makeBackground: ((URL, [String: String], URL) throws -> any BackgroundEngine)?
     public init(id: String, name: String, make: @escaping (URL, [String: String]) throws -> any ChatAdapter,
                 background: ((URL, [String: String], URL) throws -> any BackgroundEngine)?) {
@@ -81,17 +82,26 @@ public struct AgentRegistry {
         self.backends = backends; self.defaultID = defaultID
     }
     public static let standard = AgentRegistry(backends: [
-        .init(id: "pi", name: "Pi", make: { PiChatAdapter(root: $0, environment: $1) }, background: { root, env, directory in
+        localCLI("pi", name: "Pi", path: \.piPath, make: { PiChatAdapter(root: $0, environment: $1) }, background: { root, env, directory in
             try FileManager.default.removeItem(at: directory)
             return IsolatedPiRequester(root: root, environment: env, timeout: 90, output: .structured)
         }),
-        .init(id: "codex", name: "Codex", make: { try CodexChatAdapter(root: $0, environment: $1) }, background: {
+        localCLI("codex", name: "Codex", path: \.codexPath, make: { try CodexChatAdapter(root: $0, environment: $1) }, background: {
             try BackgroundAdapterEngine(CodexChatAdapter(root: $0, environment: $1, backgroundDirectory: $2), directory: $2)
         }),
-        .init(id: "dsh", name: "DeepSeek", make: { try DSHChatAdapter(root: $0, environment: $1) }, background: {
+        localCLI("dsh", name: "DeepSeek", path: \.dshPath, make: { try DSHChatAdapter(root: $0, environment: $1) }, background: {
             try BackgroundAdapterEngine(DSHChatAdapter(root: $0, environment: $1, backgroundDirectory: $2), directory: $2)
-        })
+        }),
+        localCLI("mcode", name: "MiniMax MCode", path: \.mcodePath, make: { try MCodeChatAdapter(root: $0, environment: $1) })
     ], defaultID: "pi")
+
+    private static func localCLI(_ id: String, name: String, path: KeyPath<Configuration, String?>,
+                                 make: @escaping (URL, [String: String]) throws -> any ChatAdapter,
+                                 background: ((URL, [String: String], URL) throws -> any BackgroundEngine)? = nil) -> AgentRegistration {
+        var entry = AgentRegistration(id: id, name: name, make: make, background: background)
+        entry.executable = { config, env in AgentExecutable.locate(id, override: config?[keyPath: path], environment: env) }
+        return entry
+    }
 }
 
 extension ChatLine {

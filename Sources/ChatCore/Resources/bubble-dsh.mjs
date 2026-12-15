@@ -106,11 +106,13 @@ function write(method, params) {
 }
 
 export function apply(ctx, config) {
-  if (!config.traexPackage) return applyBridge(ctx, config);
-  return mountTraex(ctx, config).then(() => {
+  const ready = () => {
     applyBridge(ctx, config);
-    write('bubble/traexReady', {});
-  }).catch(() => {
+    if (config.announceReady) write('bubble/traexReady', {});
+  };
+  if (!config.traexPackage) return ready();
+  return mountTraex(ctx, config).then(ready, () => {
+    if (config.optionalTraex) { ready(); return; }
     write('bubble/traexUnavailable', {});
     throw new Error('Cannot load the TraeX provider in this ACP runtime');
   });

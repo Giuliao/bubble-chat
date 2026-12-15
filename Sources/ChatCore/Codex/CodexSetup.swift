@@ -5,15 +5,10 @@ import Darwin
 enum CodexCLI {
     static func process(configuration: Configuration, environment: [String: String]) throws -> Process {
         let fs = FileManager.default
-        let home = environment["HOME"] ?? fs.homeDirectoryForCurrentUser.path
-        let dirs = (environment["PATH"] ?? "").split(separator: ":").map(String.init).filter { $0.hasPrefix("/") } +
-            [home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
-        let paths = configuration.codexPath.map { [($0 as NSString).expandingTildeInPath] } ?? dirs.map { $0 + "/codex" }
-        guard let path = paths.first(where: { path in
-            var directory: ObjCBool = false
-            return path.hasPrefix("/") && fs.fileExists(atPath: path, isDirectory: &directory) &&
-                !directory.boolValue && fs.isExecutableFile(atPath: path)
-        }) else { throw ChatFailure("找不到 Codex CLI。请先安装，或在高级设置中填写并保存可执行文件路径。") }
+        let dirs = AgentExecutable.directories(environment)
+        guard let executable = AgentExecutable.locate("codex", override: configuration.codexPath, environment: environment) else {
+            throw ChatFailure("找不到 Codex CLI。请先安装，或在高级设置中填写可执行文件路径。")
+        }
         var env = environment; env["PATH"] = dirs.joined(separator: ":")
         if let home = configuration.codexHome {
             let path = (home as NSString).expandingTildeInPath
@@ -24,7 +19,7 @@ enum CodexCLI {
             env["CODEX_HOME"] = path
         }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: path)
+        process.executableURL = executable
         process.environment = env
         return process
     }
