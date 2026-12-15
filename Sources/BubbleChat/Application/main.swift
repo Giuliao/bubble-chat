@@ -28,11 +28,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard let self else { throw CancellationError() }
             return try await self.rssIntegration.summarize(prompt)
         }, session: { [weak self] in self?.rssIntegration.readySession },
-        deliver: { [weak self] digest, target in await self?.rssIntegration.deliver(digest, to: target) ?? .wait },
-        published: { [weak self] digest, target, showBubble in
+        deliver: { [weak self] digest, target, gate in await self?.rssIntegration.deliver(digest, to: target, gate: gate) ?? .wait },
+        published: { [weak self] digest, target, deliveredAt, showBubble, gate in
             guard let self, !self.quitting else { return }
-            self.recordActivity(digest.summary, source: .rss, at: digest.created, id: digest.id, sessionName: target)
-            if showBubble, self.session.currentSessionFile?.lastPathComponent == target {
+            self.recordActivity(digest.summary, source: .rss, at: deliveredAt, id: digest.id, sessionName: target)
+            if showBubble, gate.allows(), self.session.currentSessionFile?.lastPathComponent == target {
                 self.bubbles.showMonitorAlert(digest.bubble, trace: digest.id.uuidString)
             }
         },

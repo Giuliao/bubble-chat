@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreGraphics
 import RSSFeature
 
 @MainActor final class RSSController: ObservableObject {
@@ -12,6 +13,19 @@ import RSSFeature
     private var ticker: Timer?, operation: Task<Void, Never>?
     private var observations = Set<AnyCancellable>()
     private var running = false, suspended = false, checkAfterWake = false
+    private var screenSleeping = false, sessionInactive = false, screenLocked = false
+    private static let anyInput = CGEventType(rawValue: UInt32.max)!
+
+    private func allowsPush(manual: Bool) -> Bool {
+        guard running, options.enabled, !suspended, !screenSleeping, !sessionInactive, !screenLocked,
+              CGDisplayIsAsleep(CGMainDisplayID()) == 0,
+              let desktop = CGSessionCopyCurrentDictionary() as? [String: Any],
+              desktop["kCGSSessionOnConsoleKey"] as? Bool == true,
+              desktop["CGSSessionScreenIsLocked"] as? Bool != true else { return false }
+        if manual { return true }
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: Self.anyInput)
+        return options.deliverySchedule.allowsAutomaticPush(at: Date(), desktopAvailable: true, idle: idle)
+    }
 
     init(root: URL, ports: RSSPorts) {
         file = root.appendingPathComponent("rss.json"); worker = RSSWorker(root: root); self.ports = ports
@@ -38,6 +52,31 @@ import RSSFeature
             self.suspended = false
             if self.operation == nil { self.run(fetch: true, forceCheck: true) }
             else { self.checkAfterWake = true }
+        }.store(in: &observations)
+        center.publisher(for: NSWorkspace.screensDidSleepNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.screenSleeping = true
+        }.store(in: &observations)
+        center.publisher(for: NSWorkspace.screensDidWakeNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
+            guard let self else { return }
+            self.screenSleeping = false
+            if self.options.enabled { self.run(fetch: false) }
+        }.store(in: &observations)
+        center.publisher(for: NSWorkspace.sessionDidResignActiveNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.sessionInactive = true
+        }.store(in: &observations)
+        center.publisher(for: NSWorkspace.sessionDidBecomeActiveNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
+            guard let self else { return }
+            self.sessionInactive = false
+            if self.options.enabled { self.run(fetch: false) }
+        }.store(in: &observations)
+        let lockEvents = DistributedNotificationCenter.default()
+        lockEvents.publisher(for: Notification.Name("com.apple.screenIsLocked")).receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.screenLocked = true
+        }.store(in: &observations)
+        lockEvents.publisher(for: Notification.Name("com.apple.screenIsUnlocked")).receive(on: DispatchQueue.main).sink { [weak self] _ in
+            guard let self else { return }
+            self.screenLocked = false
+            if self.options.enabled { self.run(fetch: false) }
         }.store(in: &observations)
         configureTimer(); run(fetch: options.enabled)
     }
@@ -76,6 +115,10 @@ import RSSFeature
             options = value; problem = nil; return true
         } catch { problem = "无法保存 RSS 设置。"; return false }
     }
+    func setDeliverySchedule(_ schedule: RSSDeliverySchedule) {
+        var next = options; next.deliverySchedule = schedule
+        if save(next), options.enabled { run(fetch: false) }
+    }
     func checkNow() { run(fetch: true, forceCheck: true, summarize: false) }
     func summarizeNow() { run(fetch: false, summarize: true, forceSummary: true) }
     func detail(_ id: UUID) async throws -> RSSDigest? { try await worker.detail(id) }
@@ -105,8 +148,10 @@ import RSSFeature
                 else if !feeds.isEmpty { self.statuses = try await self.worker.status(feeds) }
                 try Task.checkCancellation()
                 self.history = try await self.worker.history()
-                if self.options.enabled, summarize {
-                    try await self.worker.process(ports: self.ports, force: forceSummary, enabledFeeds: Set(self.options.feeds.filter(\.enabled).map(\.id)))
+                if self.options.enabled, summarize, self.allowsPush(manual: forceSummary) {
+                    let gate = RSSDeliveryGate { [weak self] in self?.allowsPush(manual: forceSummary) == true }
+                    try await self.worker.process(ports: self.ports, force: forceSummary,
+                                                  enabledFeeds: Set(self.options.feeds.filter(\.enabled).map(\.id)), gate: gate)
                     self.history = try await self.worker.history()
                 }
                 if self.problem == FeedError.digest.localizedDescription || self.problem == FeedError.database.localizedDescription { self.problem = nil }

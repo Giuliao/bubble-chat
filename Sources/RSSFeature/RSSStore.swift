@@ -88,7 +88,7 @@ final class RSSStore {
         try rows(StoredDigest.self, "SELECT payload FROM digests WHERE delivered=0 ORDER BY date LIMIT 1").first
     }
     func historyIndex() throws -> [RSSHistoryEntry] {
-        try rows(RSSHistoryEntry.self, "SELECT json_object('id', id, 'created', json_extract(payload,'$.digest.created'), 'count', json_array_length(payload,'$.digest.articles'), 'headline', substr(json_extract(payload,'$.digest.summary'),1,100)) FROM digests WHERE delivered=1 ORDER BY date DESC")
+        try rows(RSSHistoryEntry.self, "SELECT json_object('id', id, 'created', json_extract(payload,'$.digest.created'), 'deliveredUnixTime', date, 'count', json_array_length(payload,'$.digest.articles'), 'headline', substr(json_extract(payload,'$.digest.summary'),1,100)) FROM digests WHERE delivered=1 ORDER BY date DESC")
     }
     func detail(_ id: UUID) throws -> RSSDigest? {
         try rows(StoredDigest.self, "SELECT payload FROM digests WHERE delivered=1 AND id=?", [id.uuidString]).first?.digest
@@ -118,6 +118,8 @@ final class RSSStore {
 public struct RSSHistoryEntry: Identifiable, Decodable, Sendable {
     public let id: UUID
     public let created: Date
+    private let deliveredUnixTime: TimeInterval
+    public var deliveredAt: Date { Date(timeIntervalSince1970: deliveredUnixTime) }
     public let count: Int
     public let headline: String
 }

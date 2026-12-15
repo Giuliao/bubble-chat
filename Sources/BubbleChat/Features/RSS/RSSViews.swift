@@ -1,7 +1,10 @@
 import SwiftUI
 import RSSFeature
 
-private final class FeedEditor: ObservableObject { @Published var address = "" }
+private final class FeedEditor: ObservableObject {
+    @Published var address = ""
+    @Published var workTimeZone = ""
+}
 
 struct RSSSettings: View {
     @ObservedObject var rss: RSSController
@@ -10,15 +13,16 @@ struct RSSSettings: View {
         VStack(alignment: .leading, spacing: 12) {
             SettingsCard("RSS 订阅", symbol: "dot.radiowaves.left.and.right") {
                 Toggle("检查订阅并主动推送摘要", isOn: Binding(get: { rss.options.enabled }, set: rss.setEnabled))
-                Text("约每 30 分钟检查，自动摘要最多每小时一次。首次检查只预览，不推送旧文章。新增条目的标题和部分正文会交给当前聊天后端总结。")
+                Text("约每 30 分钟检查。首次只预览，不推送旧文章。新条目先排队，符合投递条件时交给当前 Agent 总结，自动推送最多每小时一次。")
                     .font(.caption).foregroundStyle(.secondary)
+                deliverySettings
                 HStack {
                     TextField("RSS 或 Atom 地址", text: $editor.address).onSubmit(add)
                     Button("添加", action: add).disabled(rss.busy || editor.address.isEmpty)
                 }
                 HStack {
                     Button("立即检查") { rss.checkNow() }
-                    Button("现在总结") { rss.summarizeNow() }.help("总结待处理的新文章，可能消耗模型额度；不会重新抓取")
+                    Button("现在总结") { rss.summarizeNow() }.help("立即总结待处理的新文章，跳过静默时段和空闲检查；可能消耗模型额度，不会重新抓取")
                     if rss.busy { ProgressView().controlSize(.small) }
                 }.disabled(rss.busy || !rss.options.enabled || rss.options.feeds.isEmpty)
                 if let problem = rss.problem { Text(problem).font(.caption).foregroundStyle(.orange) }
@@ -40,6 +44,59 @@ struct RSSSettings: View {
                 }
             }
         }
+    }
+    private var deliverySettings: some View {
+        let schedule = rss.options.deliverySchedule
+        return VStack(alignment: .leading, spacing: 7) {
+            Divider()
+            Text("自动推送时段").font(.subheadline.weight(.semibold))
+            Text("仅在屏幕解锁且最近 5 分钟有操作时推送。静默时只收集，不打扰。")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Picker("静默开始", selection: hourBinding(\.quietStartHour)) {
+                    ForEach(0..<24) { hour in Text(String(format: "%02d:00", hour)).tag(hour) }
+                }
+                Picker("静默结束", selection: hourBinding(\.quietEndHour)) {
+                    ForEach(0..<24) { hour in Text(String(format: "%02d:00", hour)).tag(hour) }
+                }
+            }.fixedSize(horizontal: true, vertical: false)
+            Text("按 \(schedule.timeZone().identifier) 计算；起止相同表示不设静默。")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                TextField("工作时区（例如 Asia/Shanghai）", text: $editor.workTimeZone)
+                    .onSubmit(saveTimeZone)
+                Button("使用此时区", action: saveTimeZone)
+                    .disabled(timeZoneInput.isEmpty || TimeZone(identifier: timeZoneInput) == nil || timeZoneInput == schedule.timeZoneID)
+                Button("跟随系统") { setTimeZone(nil) }
+                    .disabled(schedule.timeZoneID == nil)
+            }
+            if !timeZoneInput.isEmpty, TimeZone(identifier: timeZoneInput) == nil {
+                Text("请输入有效的时区名称，例如 Asia/Shanghai。")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            Divider()
+        }
+        .onAppear { editor.workTimeZone = schedule.timeZoneID ?? "" }
+    }
+
+    private var timeZoneInput: String { editor.workTimeZone.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private func saveTimeZone() {
+        let id = timeZoneInput
+        guard !id.isEmpty, TimeZone(identifier: id) != nil else { return }
+        setTimeZone(id)
+    }
+    private func setTimeZone(_ id: String?) {
+        var schedule = rss.options.deliverySchedule
+        schedule.timeZoneID = id
+        rss.setDeliverySchedule(schedule)
+        editor.workTimeZone = rss.options.deliverySchedule.timeZoneID ?? ""
+    }
+    private func hourBinding(_ key: WritableKeyPath<RSSDeliverySchedule, Int>) -> Binding<Int> {
+        Binding(get: { min(23, max(0, rss.options.deliverySchedule[keyPath: key])) }, set: { hour in
+            var schedule = rss.options.deliverySchedule
+            schedule[keyPath: key] = hour
+            rss.setDeliverySchedule(schedule)
+        })
     }
     private func add() { if rss.add(editor.address) { editor.address = "" } }
 }
@@ -97,7 +154,7 @@ struct RSSHistoryView: View {
                     ForEach(rss.history) { entry in
                         Button { selection.id = entry.id } label: {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("\(entry.created.formatted(date: .abbreviated, time: .shortened)) · \(entry.count) 条更新")
+                                Text("\(entry.deliveredAt.formatted(date: .abbreviated, time: .shortened)) · \(entry.count) 条更新")
                                     .font(.caption).foregroundStyle(.secondary)
                                 Text(verbatim: entry.headline).lineLimit(2)
                             }.frame(maxWidth: .infinity, alignment: .leading).padding(9)

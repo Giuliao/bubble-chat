@@ -32,7 +32,7 @@ import RSSFeature
         return chat.currentSessionFile?.lastPathComponent
     }
 
-    func deliver(_ digest: RSSDigest, to target: String) async -> RSSDeliveryResult {
+    func deliver(_ digest: RSSDigest, to target: String, gate: RSSDeliveryGate) async -> RSSDeliveryResult {
         let archive = chat.archive, id = digest.id
         // Check the recorded target, not whichever conversation happens to be open now.
         let receipt = await Task.detached { try? archive.containsDelivery(id, source: .rss, named: target) }.value
@@ -40,7 +40,7 @@ import RSSFeature
         guard let receipt else { return .retry }
         // On recovery, don't emit a second bubble for a write whose outcome was uncertain.
         if receipt { return .recovered }
-        guard readySession == target else { return .wait }
+        guard readySession == target, gate.allows() else { return .wait }
         let ok = await withCheckedContinuation { continuation in
             chat.recordDelivery(digest.summary, source: .rss, id: id) { continuation.resume(returning: $0) }
         }

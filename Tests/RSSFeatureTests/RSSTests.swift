@@ -79,10 +79,10 @@ struct RSSTests {
         let ports = RSSPorts(summarize: { _ in
             summaries += 1
             return #"{"overview":"一条更新","highlights":[{"article":1,"reason":"新内容"}]}"#
-        }, session: { session }, deliver: { _, target in
+        }, session: { session }, deliver: { _, target, _ in
             guard target == session else { return .wait }
             return recoverReceipt ? .recovered : .committed
-        }, published: { id, _, shouldBubble in
+        }, published: { id, _, _, shouldBubble, _ in
             publications.append((id.id, shouldBubble))
         })
         let first = try await worker.fetch([feed], force: true)
@@ -104,6 +104,71 @@ struct RSSTests {
         #expect(shouldBubble == !recoverReceipt)
         #expect(try await worker.history().map(\.id) == [id])
         #expect(try await worker.detail(id)?.articles.map(\.title) == ["new"])
+    }
+
+    @Test func oldOptionsDefaultToLocalOvernightQuietAndOnlyPushWhenActive() throws {
+        let old = try JSONDecoder().decode(RSSOptions.self, from: Data(#"{"enabled":true,"feeds":[]}"#.utf8))
+        var schedule = old.deliverySchedule
+        let shanghai = try #require(TimeZone(identifier: "Asia/Shanghai"))
+        let utc = try #require(TimeZone(secondsFromGMT: 0))
+        let iso = ISO8601DateFormatter()
+        let midnight = try #require(iso.date(from: "2026-06-01T16:00:00Z"))
+        let morning = try #require(iso.date(from: "2026-06-02T00:00:00Z"))
+        #expect(old.enabled && schedule.timeZoneID == nil)
+        #expect(schedule.isQuiet(at: midnight, systemTimeZone: shanghai))
+        #expect(!schedule.isQuiet(at: midnight, systemTimeZone: utc))
+        schedule.timeZoneID = shanghai.identifier
+        #expect(schedule.isQuiet(at: midnight, systemTimeZone: utc))
+        #expect(!schedule.allowsAutomaticPush(at: midnight, desktopAvailable: true, idle: 0, systemTimeZone: utc))
+        #expect(schedule.allowsAutomaticPush(at: morning, desktopAvailable: true, idle: 299, systemTimeZone: utc))
+        #expect(!schedule.allowsAutomaticPush(at: morning, desktopAvailable: true, idle: 300, systemTimeZone: utc))
+        #expect(!schedule.allowsAutomaticPush(at: morning, desktopAvailable: false, idle: 0, systemTimeZone: utc))
+        #expect(!schedule.allowsAutomaticPush(at: morning, desktopAvailable: true, idle: nil, systemTimeZone: utc))
+        schedule.quietStartHour = schedule.quietEndHour
+        #expect(!schedule.isQuiet(at: midnight, systemTimeZone: utc))
+        var edited = old; edited.deliverySchedule = schedule
+        #expect(try JSONDecoder().decode(RSSOptions.self, from: JSONEncoder().encode(edited)).deliverySchedule == schedule)
+    }
+
+    @MainActor @Test func defersGenerationAndQueuesAnAlreadyGeneratedDigestWhenUserLeaves() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let feed = FeedSubscription(url: url)
+        let article = try parse("<rss><channel><item><guid>new</guid><title>新文章</title></item></channel></rss>", feed: feed).articles
+        let store = try RSSStore(url: dir.appendingPathComponent("rss.sqlite3"))
+        try store.ingest(article, state: FeedState(), feed: feed.id, baseline: false)
+        final class State { var allowed = false; var summaries = 0; var delivered: [UUID] = []; var publishedAt: Date? }
+        let state = State()
+        let gate = RSSDeliveryGate { state.allowed }
+        let ports = RSSPorts(summarize: { _ in
+            state.summaries += 1
+            state.allowed = false // Lock, idle or quiet hours begin during generation.
+            return #"{"overview":"概要","highlights":[{"article":1,"reason":"值得阅读"}]}"#
+        }, session: { "chat.jsonl" }, deliver: { digest, _, gate in
+            guard gate.allows() else { return .wait }
+            state.delivered.append(digest.id)
+            return .committed
+        }, published: { _, _, date, _, _ in state.publishedAt = date })
+        let worker = RSSWorker(root: dir)
+        try await worker.process(ports: ports, force: false, enabledFeeds: [feed.id], gate: gate)
+        #expect(state.summaries == 0 && state.delivered.isEmpty)
+        state.allowed = true
+        let generatedAt = Date(timeIntervalSince1970: 100)
+        try await worker.process(ports: ports, force: false, enabledFeeds: [feed.id], now: generatedAt, gate: gate)
+        let staged = try #require(try store.pendingDigest())
+        #expect(staged.target == nil && state.summaries == 1 && state.delivered.isEmpty)
+        let reopened = RSSWorker(root: dir)
+        try await reopened.process(ports: ports, force: false, enabledFeeds: [feed.id], gate: gate)
+        #expect(state.delivered.isEmpty)
+        state.allowed = true
+        try await reopened.process(ports: ports, force: false, enabledFeeds: [feed.id], gate: gate)
+        #expect(state.summaries == 1 && state.delivered == [staged.digest.id])
+        let history = try #require(try await reopened.history().first)
+        let publishedAt = try #require(state.publishedAt)
+        // SQLite's JSON projection may round the fractional seconds of a REAL.
+        #expect(abs(history.deliveredAt.timeIntervalSince(publishedAt)) < 0.001)
+        #expect(history.deliveredAt > history.created)
     }
 
     @Test func rejectsInventedIDsAndLinksAndMarksTitleOnly() throws {

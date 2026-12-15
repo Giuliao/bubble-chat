@@ -71,13 +71,13 @@ public enum RSSDeliveryResult: Sendable, Equatable { case committed, recovered, 
 public struct RSSPorts {
     public var summarize: @MainActor (String) async throws -> String
     public var session: @MainActor () -> String?
-    public var deliver: @MainActor (RSSDigest, String) async -> RSSDeliveryResult
-    public var published: @MainActor (RSSDigest, String, Bool) -> Void
+    public var deliver: @MainActor (RSSDigest, String, RSSDeliveryGate) async -> RSSDeliveryResult
+    public var published: @MainActor (RSSDigest, String, Date, Bool, RSSDeliveryGate) -> Void
     public var trace: @MainActor (String) -> Void
     public init(summarize: @escaping @MainActor (String) async throws -> String,
                 session: @escaping @MainActor () -> String?,
-                deliver: @escaping @MainActor (RSSDigest, String) async -> RSSDeliveryResult,
-                published: @escaping @MainActor (RSSDigest, String, Bool) -> Void = { _, _, _ in },
+                deliver: @escaping @MainActor (RSSDigest, String, RSSDeliveryGate) async -> RSSDeliveryResult,
+                published: @escaping @MainActor (RSSDigest, String, Date, Bool, RSSDeliveryGate) -> Void = { _, _, _, _, _ in },
                 trace: @escaping @MainActor (String) -> Void = { _ in }) {
         self.summarize = summarize; self.session = session; self.deliver = deliver; self.published = published; self.trace = trace
     }

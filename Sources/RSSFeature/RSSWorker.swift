@@ -3,6 +3,11 @@ import Foundation
 public struct RSSOptions: Codable, Sendable {
     public var enabled = false
     public var feeds: [FeedSubscription] = []
+    private var schedule: RSSDeliverySchedule?
+    public var deliverySchedule: RSSDeliverySchedule {
+        get { schedule ?? RSSDeliverySchedule() }
+        set { schedule = newValue }
+    }
     public init() {}
 }
 
@@ -86,7 +91,7 @@ public actor RSSWorker {
     }
     public func detail(_ id: UUID) throws -> RSSDigest? { try store().detail(id) }
 
-    public func process(ports: RSSPorts, force: Bool, enabledFeeds: Set<UUID>, now: Date = Date()) async throws {
+    public func process(ports: RSSPorts, force: Bool, enabledFeeds: Set<UUID>, now: Date = Date(), gate: RSSDeliveryGate = RSSDeliveryGate()) async throws {
         guard !processing else { return }
         processing = true; defer { processing = false }
         let db = try store()
@@ -94,8 +99,10 @@ public actor RSSWorker {
         var record = try db.pendingDigest()
         if record == nil {
             let articles = try db.pending(feeds: enabledFeeds)
-            guard !articles.isEmpty, force || now >= retryModelAt else { return }
+            guard !articles.isEmpty, force || now >= retryModelAt, await gate.allows() else { return }
             await ports.trace("rss digest_requested count=\(articles.count)")
+            try Task.checkCancellation()
+            guard await gate.allows() else { return }
             do {
                 // Keep the model input bounded; all articles from the batch remain in local history.
                 let response = try await ports.summarize(DigestBuilder.prompt(articles))
@@ -116,14 +123,17 @@ public actor RSSWorker {
         guard let target = record.target ?? readyTarget else {
             return
         }
+        guard await gate.allows() else { return }
+        try Task.checkCancellation()
         if record.target == nil { record = try db.bind(record, target: target) }
-        let result = await ports.deliver(record.digest, target)
+        let result = await ports.deliver(record.digest, target, gate)
         switch result {
         case .committed, .recovered:
-            try db.finish(record.digest.id, at: Date())
+            let deliveredAt = Date()
+            try db.finish(record.digest.id, at: deliveredAt)
             historyCache = nil
             retryDeliveryAt = .distantPast
-            await ports.published(record.digest, target, result == .committed)
+            await ports.published(record.digest, target, deliveredAt, result == .committed, gate)
             await ports.trace("rss digest_delivered")
         case .wait: break
         case .retry: retryDeliveryAt = now.addingTimeInterval(120)
