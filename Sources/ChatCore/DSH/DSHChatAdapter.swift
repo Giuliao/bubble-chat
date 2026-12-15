@@ -163,7 +163,7 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
         if managingDelivery { deferred = (text, message); return true }
         let quote = message.flatMap { $0.source == .conversation ? String($0.text.prefix(120)) : nil }
         let token = UUID(); generation = token; terminal = nil; cancellation = false; order = []; output = [:]; tools = [:]
-        notice = nil; progress = "等待 \(provider.chatName)"; turnReasoning = ""
+        notice = nil; progress = "等待 \(provider.chatName)"; reasoningWindow = .init()
         submittedPrompt.send(message?.id)
         lines.append(ChatLine("user", text, quote: quote, sentAt: Date())); phase = .generating
         request("session/prompt", ["sessionId": session, "prompt": [["type": "text", "text": ChatLine.userPrompt(text, quote: quote)]]]) { [weak self] result in
@@ -174,7 +174,7 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
             self.approvals.reset(deny: true); self.approval = nil
             self.generation = nil
             if reason == "cancelled" || self.cancellation {
-                self.discardReply(); self.turnReasoning = ""; self.notice = "已停止 DeepSeek 回复。"
+                self.discardReply(); self.reasoningWindow = .init(); self.notice = "已停止 DeepSeek 回复。"
             } else if ["end_turn", "max_tokens"].contains(reason), let terminal = self.terminal,
                       ["completed", "max-tokens"].contains(terminal), let id = self.streamingReplyID,
                       let line = self.lines.last, line.id == id, !line.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -194,7 +194,7 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
     }
     func abort() {
         guard phase == .generating, let session, let token = generation else { return }
-        cancellation = true; turnReasoning = ""; phase = .stopping
+        cancellation = true; reasoningWindow = .init(); phase = .stopping
         write(["method": "session/cancel", "params": ["sessionId": session]])
         approvals.reset(deny: true); approval = nil
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
@@ -240,7 +240,7 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
     private func fail(_ text: String) {
         guard !retired else { return }
         approvals.reset(deny: true); retired = true; approval = nil
-        discardReply(); generation = nil; turnReasoning = ""; notice = text; phase = .offline; managingDelivery = false
+        discardReply(); generation = nil; reasoningWindow = .init(); notice = text; phase = .offline; managingDelivery = false
         let pending = callbacks.values; callbacks.removeAll()
         let queued = deliveries; deliveries.removeAll(); deferred = nil
         for callback in pending { callback(.failure(ChatFailure(text))) }
@@ -327,8 +327,7 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
             guard backgroundDirectory == nil, let content = item["content"] as? Object,
                   content["type"] as? String == "text", let text = content["text"] as? String,
                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            let room = 8_000 - turnReasoning.count
-            if room > 0 { turnReasoning += (turnReasoning.isEmpty ? "" : "\n\n") + String(text.prefix(max(0, room - 2))) }
+            reasoningWindow.append(text)
         case "tool_call":
             progress = "正在调用工具"
             guard let id = item["toolCallId"] as? String, let name = item["title"] as? String, !name.isEmpty,

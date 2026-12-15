@@ -25,6 +25,21 @@ public protocol ChatDeliveryAdapter: ChatAdapter {
     func recordDelivery(_ text: String, source: ActivityMessage.Source, id: UUID, at date: Date, completion: @escaping (Bool) -> Void)
 }
 
+/// The newest backend-provided thought blocks for one turn, not part of the transcript.
+public struct TurnReasoningWindow {
+    static let limit = 8_000
+    public private(set) var text = ""
+    public private(set) var hasOmittedPrefix = false
+
+    mutating func append(_ block: String) {
+        guard !block.isEmpty else { return }
+        let joined = text.isEmpty ? block : text + "\n\n" + block
+        let recent = joined.suffix(Self.limit)
+        hasOmittedPrefix = hasOmittedPrefix || recent.startIndex != joined.startIndex
+        text = String(recent)
+    }
+}
+
 public class ChatAdapterState: ObservableObject {
     @Published public var phase: ChatPhase = .offline
     @Published public var lines: [ChatLine] = []
@@ -32,7 +47,8 @@ public class ChatAdapterState: ObservableObject {
     @Published public var streamingReplyID: UUID?
     @Published public var progress = "等待模型"
     /// Optional backend-provided reasoning, scoped to the current turn; never a ChatLine.
-    @Published public internal(set) var turnReasoning = ""
+    @Published public internal(set) var reasoningWindow = TurnReasoningWindow()
+    public var turnReasoning: String { reasoningWindow.text }
     @Published public var managingDelivery = false
     @Published public internal(set) var approval: AgentApproval?
     public let liveOutput = PassthroughSubject<(id: UUID, text: String, final: Bool), Never>()

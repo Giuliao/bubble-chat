@@ -27,6 +27,33 @@ import Testing
         #expect(!DSHRuntime.hasSavedKey(at: root))
     }
 
+    @Test func reasoningKeepsNewestBlocksAfterReachingLimit() {
+        var window = TurnReasoningWindow()
+        let first = String(repeating: "甲", count: 7_997)
+        window.append(first)
+        window.append("乙")
+        #expect(window.text == first + "\n\n乙")
+        #expect(!window.hasOmittedPrefix)
+        for block in ["丙", "最新片段"] {
+            let expected = String((window.text + "\n\n" + block).suffix(8_000))
+            window.append(block)
+            #expect(window.text == expected)
+            #expect(window.hasOmittedPrefix)
+        }
+    }
+
+    @Test func oversizedFirstThoughtKeepsWholeCharacters() {
+        var window = TurnReasoningWindow()
+        let latest = String(repeating: "👩🏽‍💻", count: 8_000)
+        window.append("旧" + latest)
+        #expect(window.text == latest)
+        #expect(window.hasOmittedPrefix)
+        window = .init()
+        window.append("新一轮")
+        #expect(window.text == "新一轮")
+        #expect(!window.hasOmittedPrefix)
+    }
+
     @Test func generationPromptsAreNotCutByARequestDeadline() {
         #expect(DSHChatAdapter.requestTimeout(for: "session/prompt") == nil)
         #expect(DSHChatAdapter.requestTimeout(for: "initialize") == 18)

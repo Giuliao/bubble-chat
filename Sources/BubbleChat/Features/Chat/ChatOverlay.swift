@@ -451,8 +451,13 @@ struct ChatOverlay: View {
                             }
                             if !chat.turnReasoning.isEmpty || (chat.phase == .generating && chat.progress == "DeepSeek 思考中") {
                                 DisclosureGroup("DeepSeek 思考内容（本轮）", isExpanded: $composer.showReasoning) {
-                                    Text(verbatim: chat.turnReasoning.isEmpty ? "后端还没有提交可展示的思考文字。" : chat.turnReasoning)
-                                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        if chat.reasoningWindow.hasOmittedPrefix {
+                                            Text("较早的思考已折叠，仅显示最近 8,000 个字符。")
+                                        }
+                                        Text(verbatim: chat.turnReasoning.isEmpty ? "后端还没有提交可展示的思考文字。" : chat.turnReasoning)
+                                            .textSelection(.enabled)
+                                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
                                 }.font(.caption).foregroundStyle(.secondary).padding(8)
                             }
                             Color.clear.frame(height: 1).id("bottom")

@@ -194,7 +194,7 @@ public final class ChatSession: ChatAdapterState {
         state.$lines.sink { [weak self] in self?.lines = $0 }.store(in: &links)
         state.$notice.sink { [weak self] in if self?.persistenceFailure == nil { self?.notice = $0 } }.store(in: &links)
         state.$progress.removeDuplicates().sink { [weak self] in self?.progress = $0 }.store(in: &links)
-        state.$turnReasoning.sink { [weak self] in self?.turnReasoning = $0 }.store(in: &links)
+        state.$reasoningWindow.sink { [weak self] in self?.reasoningWindow = $0 }.store(in: &links)
         state.$streamingReplyID.sink { [weak self] in self?.streamingReplyID = $0 }.store(in: &links)
         state.$managingDelivery.sink { [weak self] busy in
             self?.managingDelivery = busy
