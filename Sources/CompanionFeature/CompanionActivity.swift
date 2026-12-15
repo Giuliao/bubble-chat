@@ -8,6 +8,10 @@ public struct CompanionActivity {
     }
     public static let recentLimit = 8
     public static let horizon: TimeInterval = 300
+    /// Staying put is a usable hook: the user settled into one app instead of hopping between them.
+    /// Must stay below the shortest scheduling delay, otherwise an attempt fires before the dwell
+    /// is long enough to count and still lands in weak_context.
+    public static let settleWindow: TimeInterval = 10
     private var recent: [(time: TimeInterval, signal: Signal)] = []
     private var lastActivation: (time: TimeInterval, category: CompanionContext, process: Int32)?
     private struct Visit {
@@ -21,6 +25,7 @@ public struct CompanionActivity {
     public struct Cue: Equatable {
         public enum Kind: String {
             case quickReturn = "quick_return", sustainedSwitch = "sustained_switch", backAndForth = "back_and_forth", sequence
+            case settled
         }
         public let kind: Kind
         public let detail: String
@@ -32,9 +37,16 @@ public struct CompanionActivity {
     /// Eligibility does not depend on being in the known-app table. Bundle identifiers never leave the caller.
     public static func category(bundleID: String?, regular: Bool, ownProcess: Bool) -> CompanionContext? {
         guard regular, !ownProcess else { return nil }
+        guard !breaksContext(bundleID: bundleID) else { return nil }
+        return bundleID.flatMap(CompanionContext.init(bundleID:)) ?? .other
+    }
+
+    /// Opening the menu bar, a panel or a helper leaves no trace worth forgetting: only these apps
+    /// reset the chain, so a momentary detour does not wipe the context behind a pending attempt.
+    public static func breaksContext(bundleID: String?) -> Bool {
         switch bundleID?.lowercased() {
-        case "com.apple.passwords", "com.apple.keychainaccess", "com.apple.loginwindow", "com.1password.1password", "com.bitwarden.desktop": return nil
-        default: return bundleID.flatMap(CompanionContext.init(bundleID:)) ?? .other
+        case "com.apple.passwords", "com.apple.keychainaccess", "com.apple.loginwindow", "com.1password.1password", "com.bitwarden.desktop": return true
+        default: return false
         }
     }
 
@@ -73,11 +85,18 @@ public struct CompanionActivity {
     }
 
     /// Use foreground intervals, not input or idle time. Only recent completed visits are compared.
-    public func cue(at uptime: TimeInterval, foreground process: Int32) -> Cue? {
+    public func cue(at uptime: TimeInterval, foreground process: Int32, hour: Int? = nil) -> Cue? {
         guard let current = lastActivation, current.process == process,
               (0...Self.horizon).contains(uptime - current.time) else { return nil }
         let recentVisits = visits.filter { $0.ended >= uptime - Self.horizon && $0.ended <= current.time }
-        guard let previous = recentVisits.last, previous.ended == current.time else { return nil }
+        // Staying put is the common case and still worth a hook: no switch pattern to describe, but
+        // the user is not churning either. Without this, every ordinary attempt died as weak_context.
+        // The clock is the one concrete detail available, so the model has something to riff on
+        // instead of narrating the dwell itself.
+        let clock = hour.map { "，现在是\($0)点左右" } ?? ""
+        let settled = uptime - current.time >= Self.settleWindow
+            ? Cue(kind: .settled, detail: "在当前应用里已经连续停留了一会儿，期间没有明显切换\(clock)") : nil
+        guard let previous = recentVisits.last, previous.ended == current.time else { return settled }
         let label = { (category: CompanionContext) in category == .other ? "另一类应用（未知类别）" : category.rawValue }
         // A-B-A-B, with an actual dwell in all three completed visits, not just rapid focus churn.
         let tail = Array(recentVisits.suffix(3))
@@ -102,7 +121,7 @@ public struct CompanionActivity {
            ![origin.category, previous.category, current.category].contains(.other) {
             return Cue(kind: .sequence, detail: "先后在\(label(origin.category))、\(label(previous.category))和\(label(current.category))各停留了一会儿，不是瞬间扫过")
         }
-        return nil
+        return settled
     }
 
     public mutating func breakSequence() { lastActivation = nil; lastWindow = nil; visits.removeAll(); recent.removeAll() }

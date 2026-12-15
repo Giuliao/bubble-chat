@@ -26,8 +26,9 @@ import ChatCore
     @Published private(set) var accessibilityGranted = false
     private let file: URL, advisor: BackgroundAgent, chat: ChatSession, show: (String, String) -> Void, showPreview: (String, String) -> Void
     private let log: DiagnosticLog
-    private let habitsFile: URL
+    private let habitsFile: URL, budgetFile: URL
     private var activity = CompanionActivity(), habits = CompanionHabits()
+    private var budget = CompanionBudget()
     private var habitsLoaded = false, habitsDirty = false, habitsWrite: DispatchWorkItem?
     private var contextRevision = UUID()
     private lazy var diagnosticAdvisor = chat.backgroundAgent()
@@ -40,6 +41,9 @@ import ChatCore
         self.consider(app, event: .windowFocused)
     }
     private var gate = CompanionGate(), generation = UUID(), running = false
+    /// Last app that actually carried context. A detour through the menu bar or our own panel
+    /// must not make the pending attempt look like the user left.
+    private var lastContext: (app: NSRunningApplication, category: CompanionContext, at: TimeInterval)?
     private var suspensions = Set<Notification.Name>()
     private var sessionAvailable: Bool { suspensions.isEmpty }
     private var recentLines: [String] = []
@@ -49,8 +53,10 @@ import ChatCore
         self.chat = chat; self.log = log; self.show = show; self.showPreview = preview
         file = chat.root.appendingPathComponent("companion.json")
         habitsFile = chat.root.appendingPathComponent("companion-habits.json")
+        budgetFile = chat.root.appendingPathComponent("companion-budget.json")
         advisor = chat.backgroundAgent()
         options = ((try? JSONDecoder().decode(CompanionOptions.self, from: Data(contentsOf: file))) ?? CompanionOptions()).normalized
+        budget = (try? JSONDecoder().decode(CompanionBudget.self, from: Data(contentsOf: budgetFile))) ?? CompanionBudget()
     }
     func start() {
         running = true
@@ -136,8 +142,12 @@ import ChatCore
         guard running, options.enabled, sessionAvailable else { return }
         let uptime = now
         guard let category = category(app) else {
-            activity.breakSequence()
-            cancelAutomatic("excluded_foreground")
+            // A menu-bar detour or our own panel is not a reason to forget the context behind a
+            // pending attempt; it just cannot contribute to it. Only real context apps reset.
+            if CompanionActivity.breaksContext(bundleID: app.bundleIdentifier) {
+                activity.breakSequence()
+                cancelAutomatic("excluded_foreground")
+            }
             log.note("companion event=\(signal) ignored=excluded_app")
             return
         }
@@ -145,6 +155,7 @@ import ChatCore
         let previousHabits = habits
         guard activity.observe(category, event: event, process: app.processIdentifier, uptime: uptime, date: date,
                                habits: &habits, learn: options.learnHabits) else { return }
+        lastContext = (app, category, uptime)
         contextRevision = UUID()
         if previousHabits != habits { scheduleHabitsWrite() }
         let source = "companion event=\(signal) category=\(category.rawValue)"
@@ -154,8 +165,10 @@ import ChatCore
             log.note("\(source) id=\(attempt) context_updated stage=\(advisor.isBusy ? "agent" : "wait_or_context")")
             return
         }
+        guard budget.allows(options) else { log.note("\(source) ignored=budget_spent"); return }
         let delay: TimeInterval
-        switch gate.decision(now: now, options: options, roll: .random(in: 0..<1), jitter: .random(in: 0...1)) {
+        switch gate.decision(now: now, options: options, roll: .random(in: 0..<1), jitter: .random(in: 0...1),
+                             allowance: budget.allowance(options)) {
         case .disabled: log.note("\(source) ignored=disabled"); return
         case .cooldown: log.note("\(source) ignored=cooldown"); return
         case .sampledOut: log.note("\(source) ignored=random_draw"); return
@@ -180,7 +193,8 @@ import ChatCore
                 self.finishAttempt(); return
             }
             guard let current = self.currentForeground(token: token, trace: trace) else { return }
-            let cue = self.activity.cue(at: self.now, foreground: current.app.processIdentifier)
+            let cue = self.activity.cue(at: self.now, foreground: current.app.processIdentifier,
+                                        hour: Calendar.current.component(.hour, from: Date()))
             let hasTitle = CompanionSpeech.hasUsableTitle(title)
             guard cue != nil || hasTitle else {
                 self.log.note("companion id=\(trace) ignored=weak_context")
@@ -190,6 +204,7 @@ import ChatCore
             let prompt = CompanionSpeech.activityPrompt(recent, habits: patterns, humor: self.options.humor, title: title, cue: cue)
             let requestRevision = self.contextRevision, requestPID = current.app.processIdentifier
             self.gate.record(at: self.now)
+            self.budget.record(at: Date()); self.flushBudget()
             self.log.note("companion id=\(trace) requesting_agent signals=\(recent.count) patterns=\(patterns.count) cue=\(cue?.kind.rawValue ?? "title_only") title_included=\(hasTitle)")
             let accepted = self.advisor.request(prompt: prompt, trace: { [log = self.log] status in
                 log.note("agent source=companion id=\(trace) \(status)")
@@ -213,12 +228,20 @@ import ChatCore
     private func finishAttempt() { attempt = nil; pending = nil }
     private func currentForeground(token: UUID, trace: String) -> (app: NSRunningApplication, category: CompanionContext)? {
         guard generation == token else { return nil } // already logged by cancelAutomatic
-        guard running, options.enabled, sessionAvailable, chatAvailable, let app = workspace.frontmostApplication,
-              let category = category(app) else {
+        guard running, options.enabled, sessionAvailable, chatAvailable else {
             log.note("companion id=\(trace) discarded=context_unavailable")
             finishAttempt(); return nil
         }
-        return (app, category)
+        if let app = workspace.frontmostApplication, let category = category(app) { return (app, category) }
+        // A menu-bar click or our own panel briefly takes focus. The attempt belongs to the app the
+        // user was actually in, so fall back to it instead of throwing the context away.
+        guard let last = lastContext, now - last.at <= CompanionActivity.horizon,
+              !CompanionActivity.breaksContext(bundleID: last.app.bundleIdentifier) else {
+            log.note("companion id=\(trace) discarded=context_unavailable")
+            finishAttempt(); return nil
+        }
+        log.note("companion id=\(trace) context_restored")
+        return (last.app, last.category)
     }
     private func emit(_ line: String, trace: String) {
         gate.record(at: now)
@@ -275,6 +298,14 @@ import ChatCore
             habitsDirty = false
         } catch { log.note("companion habits_save_failed") }
     }
+    /// Only a day counter and a tally, written when a request goes out.
+    private func flushBudget() {
+        do {
+            try FileManager.default.createDirectory(at: budgetFile.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try JSONEncoder().encode(budget).write(to: budgetFile, options: .atomic)
+        } catch { log.note("companion budget_save_failed") }
+    }
     func clearHabits() {
         cancelAutomatic("habits_cleared")
         activity = CompanionActivity(); habits = CompanionHabits()
@@ -318,7 +349,13 @@ struct CompanionSettings: View {
                 Slider(value: $companion.options.quietMinutes, in: 2...30, step: 1).accessibilityLabel("最短静默分钟")
                 Text("\(Int(companion.options.quietMinutes)) 分钟").monospacedDigit().frame(width: 62)
             }
-            Text("抽中后随机等 12–60 秒，继续把常规应用切换串进同一段上下文，不重新抽签。开始手动聊天、休眠或进入排除的应用时取消。")
+            LabeledContent("每天最多") {
+                Slider(value: Binding(get: { Double(companion.options.dailyLimit) },
+                                      set: { companion.options.dailyLimit = Int($0) }),
+                       in: 2...24, step: 1).accessibilityLabel("每天最多请求次数")
+                Text("\(companion.options.dailyLimit) 次").monospacedDigit().frame(width: 52)
+            }
+            Text("抽中后随机等 12–30 秒，继续把常规应用切换串进同一段上下文，不重新抽签。开始手动聊天、休眠或进入密码管理类应用时取消；点菜单栏或打开本应用面板不算离开。随机性是每次切换的抽中概率，切换越频繁抽中越多；「每天最多」是实际发给模型的硬上限，用完当天就不再请求。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Toggle("允许当前 Agent 主动发起闲聊", isOn: $companion.options.usePi)
             Text("用行为线索找一个能接着聊的话题，而不是点评操作。线索不足就安静，关闭后不会用本地固定话术代替。新推送入当前会话后可以直接语音接话；旧消息仍可在「主动消息」里选中引用。")

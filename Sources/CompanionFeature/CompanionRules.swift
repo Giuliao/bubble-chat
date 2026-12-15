@@ -6,12 +6,14 @@ public struct CompanionOptions: Codable, Equatable {
     public var shareWindowTitle = false
     public var learnHabits = true
     private enum CodingKeys: String, CodingKey {
-        case enabled, usePi, humor, randomness, quietMinutes, learnHabits
+        case enabled, usePi, humor, randomness, quietMinutes, learnHabits, dailyLimit
         case shareWindowTitle = "shareTitlesForSupportedApps"
     }
     public var humor = 2.0
     public var randomness = 0.35
     public var quietMinutes = 5.0
+    /// Ceiling on model requests per calendar day, so a per-event probability cannot flood.
+    public var dailyLimit = CompanionBudget.defaultLimit
     public init() {}
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -23,6 +25,7 @@ public struct CompanionOptions: Codable, Equatable {
         randomness = try values.decodeIfPresent(Double.self, forKey: .randomness) ?? randomness
         quietMinutes = try values.decodeIfPresent(Double.self, forKey: .quietMinutes) ?? quietMinutes
         learnHabits = try values.decodeIfPresent(Bool.self, forKey: .learnHabits) ?? learnHabits
+        dailyLimit = try values.decodeIfPresent(Int.self, forKey: .dailyLimit) ?? dailyLimit
     }
     // Browsers are excluded: a window title does not reliably identify private tabs.
     public func sendsTitle(for bundleID: String) -> Bool {
@@ -37,6 +40,7 @@ public struct CompanionOptions: Codable, Equatable {
     public var normalized: Self {
         var copy = self
         copy.humor = min(4, max(0, humor)); copy.randomness = min(1, max(0, randomness)); copy.quietMinutes = min(30, max(2, quietMinutes))
+        copy.dailyLimit = min(24, max(2, dailyLimit))
         return copy
     }
 }
@@ -47,11 +51,14 @@ public enum CompanionContext: String, CaseIterable, Codable {
     case terminal = "终端", documents = "文档", communication = "沟通", other = "其他应用"
     public init?(bundleID: String) {
         switch bundleID.lowercased() {
-        case "com.apple.dt.xcode", "com.microsoft.vscode", "com.todesktop.230313mzl4w4u92", "dev.zed.zed", "com.sublimetext.4": self = .coding
-        case "com.apple.safari", "com.google.chrome", "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.browser", "company.thebrowser.browser", "com.operasoftware.opera": self = .browser
+        case "com.apple.dt.xcode", "com.microsoft.vscode", "com.todesktop.230313mzl4w4u92", "dev.zed.zed", "com.sublimetext.4",
+             "com.jetbrains.datagrip", "com.jetbrains.intellij", "com.jetbrains.pycharm", "com.jetbrains.goland",
+             "com.jetbrains.webstorm", "com.jetbrains.clion", "com.jetbrains.rider", "com.jetbrains.appcode",
+             "com.openai.codex": self = .coding
+        case "com.apple.safari", "com.google.chrome", "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.browser", "company.thebrowser.browser", "com.operasoftware.opera", "com.ardia.browser": self = .browser
         case "com.apple.finder": self = .files
         case "com.apple.notes", "md.obsidian", "notion.id": self = .notes
-        case "com.apple.terminal", "com.googlecode.iterm2", "dev.warp.warp-stable", "com.mitchellh.ghostty": self = .terminal
+        case "com.apple.terminal", "com.googlecode.iterm2", "dev.warp.warp-stable", "com.mitchellh.ghostty", "com.deepseek.dsh": self = .terminal
         case "com.apple.iwork.pages", "com.apple.iwork.numbers", "com.apple.iwork.keynote", "com.microsoft.word", "com.microsoft.excel", "com.microsoft.powerpoint", "com.apple.preview": self = .documents
         case "com.tinyspeck.slackmacgap", "com.microsoft.teams2", "com.apple.mail", "com.apple.mobilemail", "us.zoom.xos", "com.bytedance.macos.lark", "com.electron.lark": self = .communication
         default: return nil
@@ -63,18 +70,70 @@ public struct CompanionGate {
     private var last: TimeInterval?
     public init() {}
     public enum Decision: Equatable { case disabled, cooldown, sampledOut, scheduled(TimeInterval) }
-    public func decision(now: TimeInterval, options: CompanionOptions, roll: Double, jitter: Double) -> Decision {
+    /// `allowance` scales the per-event probability down as the day's budget is spent, so the
+    /// ceiling spreads across the day instead of being consumed by the first twelve switches.
+    public func decision(now: TimeInterval, options: CompanionOptions, roll: Double, jitter: Double,
+                         allowance: Double = 1) -> Decision {
         let o = options.normalized
         guard o.enabled else { return .disabled }
         guard last.map({ now - $0 >= o.quietMinutes * 60 }) ?? true else { return .cooldown }
-        guard o.randomness > 0, roll < o.randomness else { return .sampledOut }
-        return .scheduled(12 + 48 * min(1, max(0, jitter)))
+        let probability = o.randomness * min(1, max(0, allowance))
+        guard probability > 0, roll < probability else { return .sampledOut }
+        return .scheduled(12 + 18 * min(1, max(0, jitter)))
     }
-    public func proposal(now: TimeInterval, options: CompanionOptions, roll: Double, jitter: Double) -> TimeInterval? {
-        if case let .scheduled(delay) = decision(now: now, options: options, roll: roll, jitter: jitter) { return delay }
+    public func proposal(now: TimeInterval, options: CompanionOptions, roll: Double, jitter: Double, allowance: Double = 1) -> TimeInterval? {
+        if case let .scheduled(delay) = decision(now: now, options: options, roll: roll, jitter: jitter, allowance: allowance) { return delay }
         return nil
     }
     public mutating func record(at now: TimeInterval) { last = now }
+}
+
+/// Requests actually sent to the model per local calendar day. The per-event roll multiplies with
+/// how often the user switches apps, so a busy afternoon can still ask dozens of times; this is the
+/// independent ceiling that keeps the feature from turning into a stream of interruptions.
+public struct CompanionBudget {
+    public static let defaultLimit = 12
+    private var day: Int?
+    private var spent = 0
+    public init() {}
+    private static func day(_ date: Date) -> Int {
+        Int((Calendar.current.startOfDay(for: date).timeIntervalSince1970 / 86_400).rounded(.down))
+    }
+    public var used: Int { spent }
+    /// Reading the budget also rolls it over, so a file loaded just before midnight cannot keep
+    /// the next morning closed.
+    private func current(_ date: Date = Date()) -> Int { day == Self.day(date) ? spent : 0 }
+    public func allows(_ options: CompanionOptions, at date: Date = Date()) -> Bool {
+        current(date) < options.normalized.dailyLimit
+    }
+    /// 1 while the day is fresh, tapering but never collapsing to zero before the last slot.
+    public func allowance(_ options: CompanionOptions, at date: Date = Date()) -> Double {
+        let limit = options.normalized.dailyLimit
+        let used = current(date)
+        guard used < limit else { return 0 }
+        return max(0.35, Double(limit - used) / Double(limit))
+    }
+    public mutating func record(at date: Date) {
+        let today = Self.day(date)
+        if day != today { day = today; spent = 0 }
+        spent += 1
+    }
+}
+
+extension CompanionBudget: Codable {
+    private enum CodingKeys: String, CodingKey { case day, spent }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        day = try values.decodeIfPresent(Int.self, forKey: .day)
+        spent = try values.decodeIfPresent(Int.self, forKey: .spent) ?? 0
+        // A stale file from an earlier day must not keep the current day's budget closed.
+        if day != Self.day(Date()) { day = nil; spent = 0 }
+    }
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encodeIfPresent(day, forKey: .day)
+        try values.encode(spent, forKey: .spent)
+    }
 }
 
 public enum CompanionEvent: String {
@@ -175,6 +234,9 @@ public enum CompanionSpeech {
         只输出聊天正文或 SKIP，不输出理由、标签或备选句。
         """
         if let cue { prompt += "\n可用的具体线索：\(cue.detail)。停留只表示应用在前台，不代表一直在操作。" }
+        if cue?.kind == .settled {
+            prompt += "\n这类线索里没有切换可聊，别评论停留本身；聊眼前这类应用通常能聊到的具体小话题，或者干脆输出 SKIP。"
+        }
         if !patterns.isEmpty {
             prompt += "\n这几种切换组合也曾在过去几天重复出现：\(patterns)。只用于选话题，不要给用户贴标签、断言习惯或提及记录。"
         }

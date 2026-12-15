@@ -55,9 +55,10 @@ struct CompanionActivityTests {
         let date = Date(timeIntervalSince1970: 86_400)
         var activity = CompanionActivity(), habits = CompanionHabits()
         activity.observe(.coding, event: .applicationActivated, process: 101, uptime: 1, date: date, habits: &habits, learn: false)
-        #expect(activity.cue(at: 60, foreground: 101) == nil)
+        // A long stay is its own hook, never mistaken for a return.
+        #expect(activity.cue(at: 60, foreground: 101)?.kind == .settled)
         activity.observe(.browser, event: .applicationActivated, process: 102, uptime: 80, date: date, habits: &habits, learn: false)
-        #expect(activity.cue(at: 88, foreground: 102) == nil)
+        #expect(activity.cue(at: 88, foreground: 102) == nil) // too brief to settle, no switch pattern
         activity.observe(.coding, event: .applicationActivated, process: 101, uptime: 90, date: date, habits: &habits, learn: false)
         let cue = try #require(activity.cue(at: 100, foreground: 101))
         #expect(cue.kind == .quickReturn)
@@ -88,6 +89,40 @@ struct CompanionActivityTests {
                              process: Int32(101 + index % 2), uptime: time, date: date, habits: &habits, learn: false)
         }
         #expect(activity.cue(at: 30, foreground: 102)?.kind == .backAndForth)
+    }
+    @Test func stayingInOneAppIsEnoughContextToSaySomething() {
+        let date = Date(timeIntervalSince1970: 86_400)
+        var activity = CompanionActivity(), habits = CompanionHabits()
+        // The overwhelmingly common case: no switching at all. This used to end every attempt as
+        // weak_context, which is why the feature almost never spoke.
+        activity.observe(.terminal, event: .applicationActivated, process: 303, uptime: 1, date: date, habits: &habits, learn: false)
+        #expect(activity.cue(at: 10, foreground: 303) == nil)
+        let cue = activity.cue(at: 1 + CompanionActivity.settleWindow, foreground: 303)
+        #expect(cue?.kind == .settled)
+        #expect(activity.cue(at: 400, foreground: 303) == nil)
+        // A focused window in the same app keeps the signal, so the hook survives normal use.
+        activity.observe(.terminal, event: .windowFocused, process: 303, uptime: 25, date: date, habits: &habits, learn: false)
+        #expect(activity.cue(at: 46, foreground: 303)?.kind == .settled)
+        // A real switch still describes itself rather than falling back to the generic hook.
+        activity.observe(.browser, event: .applicationActivated, process: 304, uptime: 120, date: date, habits: &habits, learn: false)
+        #expect(activity.cue(at: 145, foreground: 304)?.kind == .sustainedSwitch)
+    }
+    @Test func aMenuBarDetourDoesNotWipeTheChainButAPasswordManagerDoes() {
+        #expect(CompanionActivity.category(bundleID: "com.apple.systemuiserver", regular: true, ownProcess: false) == .other)
+        #expect(CompanionActivity.category(bundleID: "local.bubble-chat.desktop", regular: true, ownProcess: false) == .other)
+        #expect(CompanionActivity.category(bundleID: "com.apple.passwords", regular: true, ownProcess: false) == nil)
+        #expect(CompanionActivity.breaksContext(bundleID: "com.apple.passwords"))
+        #expect(CompanionActivity.breaksContext(bundleID: "com.1password.1password"))
+        #expect(!CompanionActivity.breaksContext(bundleID: "com.apple.systemuiserver"))
+        #expect(!CompanionActivity.breaksContext(bundleID: "local.bubble-chat.desktop"))
+        #expect(!CompanionActivity.breaksContext(bundleID: nil))
+    }
+    @Test func newAppsResolveToTheirOwnCategory() {
+        #expect(CompanionContext(bundleID: "com.jetbrains.datagrip") == .coding)
+        #expect(CompanionContext(bundleID: "com.deepseek.dsh") == .terminal)
+        #expect(CompanionContext(bundleID: "com.ardia.browser") == .browser)
+        #expect(CompanionContext(bundleID: "com.openai.codex") == .coding)
+        #expect(CompanionContext(bundleID: "io.github.keycastr") == nil)
     }
 
     @Test func habitsNeedRepeatedEvidenceAcrossDaysAndExpire() throws {

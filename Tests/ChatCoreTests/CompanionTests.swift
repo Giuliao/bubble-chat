@@ -12,15 +12,40 @@ struct CompanionTests {
         options.enabled = true
         #expect(gate.proposal(now: 0, options: options, roll: 0.35, jitter: 1) == nil)
         #expect(gate.proposal(now: 0, options: options, roll: 0, jitter: 0) == 12)
-        #expect(gate.proposal(now: 0, options: options, roll: 0, jitter: 1) == 60)
+        #expect(gate.proposal(now: 0, options: options, roll: 0, jitter: 1) == 30)
         options.randomness = 0
         #expect(gate.proposal(now: 0, options: options, roll: 0, jitter: 1) == nil)
+    }
+    @Test func allowanceShrinksTheRollInsteadOfLettingTheDayRunOutEarly() {
+        var options = CompanionOptions(); options.randomness = 1
+        let gate = CompanionGate()
+        #expect(gate.proposal(now: 0, options: options, roll: 0.9, jitter: 0) == 12)
+        // A spent budget never opens, but a nearly spent one still leaves a narrow chance.
+        #expect(gate.proposal(now: 0, options: options, roll: 0.9, jitter: 0, allowance: 0.35) == nil)
+        #expect(gate.proposal(now: 0, options: options, roll: 0.2, jitter: 0, allowance: 0.35) == 12)
+        #expect(gate.proposal(now: 0, options: options, roll: 0, jitter: 0, allowance: 0) == nil)
+    }
+    @Test func dailyBudgetCapsRequestsAndTapersAcrossTheDay() {
+        var options = CompanionOptions(); options.dailyLimit = 4
+        var budget = CompanionBudget(), day = Date(timeIntervalSince1970: 86_400)
+        #expect(budget.allowance(options, at: day) == 1)
+        #expect(budget.allows(options, at: day))
+        for _ in 0..<4 { budget.record(at: day) }
+        #expect(!budget.allows(options, at: day) && budget.allowance(options, at: day) == 0)
+        budget.record(at: day)
+        #expect(budget.used == 5)
+        // A new day resets the tally, so the cap is per day rather than per launch.
+        budget.record(at: day.addingTimeInterval(86_400))
+        #expect(budget.used == 1 && budget.allows(options, at: day.addingTimeInterval(86_400)))
+        #expect(options.normalized.dailyLimit == 4)
+        options.dailyLimit = 0
+        #expect(options.normalized.dailyLimit == 2)
     }
     @Test func keepsQuietBetweenComments() {
         var options = CompanionOptions(); options.enabled = true; options.quietMinutes = 5
         var gate = CompanionGate(); gate.record(at: 100)
         #expect(gate.proposal(now: 399, options: options, roll: 0, jitter: 0.5) == nil)
-        #expect(gate.proposal(now: 400, options: options, roll: 0, jitter: 0.5) == 36)
+        #expect(gate.proposal(now: 400, options: options, roll: 0, jitter: 0.5) == 21)
     }
     @Test func mapsOnlyAllowlistedApps() {
         #expect(CompanionContext(bundleID: "com.apple.Safari") == .browser)
