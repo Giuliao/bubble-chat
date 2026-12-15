@@ -14,12 +14,14 @@ public final class BackgroundAgent {
     private let timeout: TimeInterval, output: Output
     private var engine: (any BackgroundEngine)?, token: UUID?, timer: DispatchWorkItem?, observation: AnyCancellable?
     private var onCancel: (() -> Void)?
+    private var routeObservation: AnyCancellable?
     public var isBusy: Bool { token != nil }
     public var agentName: String { chat?.agentName ?? "Agent" }
 
     init(chat: ChatSession, timeout: TimeInterval, output: Output, make: @escaping () throws -> any BackgroundEngine) {
         self.chat = chat; self.timeout = timeout; self.output = output; self.make = make
         observation = chat.$agentID.removeDuplicates().dropFirst().sink { [weak self] _ in self?.cancel() }
+        routeObservation = chat.committedRouteChanged.sink { [weak self] in self?.cancel() }
     }
 
     public func cancel() {
@@ -31,7 +33,7 @@ public final class BackgroundAgent {
     @discardableResult public func request(prompt: String, trace: @escaping (String) -> Void = { _ in }, notifyOnCancel: Bool = false,
                                            completion: @escaping (String?) -> Void) -> Bool {
         guard !isBusy else { trace("busy"); return false }
-        guard let chat, chat.phase != .connecting, !chat.connectionNeedsReload else { trace("backend_not_ready"); return false }
+        guard let chat, chat.phase != .connecting, chat.canUseConnectedRoute else { trace("backend_not_ready"); return false }
         let id = UUID(); token = id
         let finish: (String?) -> Void = { [weak self] text in
             guard let self, self.token == id else { return }

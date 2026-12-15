@@ -12,7 +12,31 @@ class Fixture(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def traex(self):
+        if self.headers.get('Authorization') != 'Cloud-CLI-JWT fixture-traex':
+            self.send_error(401)
+            return
+        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if self.path.endswith('get_detail_param'):
+            model = dict(config_name='fixture-traex-model', display_config={'display_name': 'TraeX Test'},
+                         model_detail_list=[{'model_name': 'fixture-traex-physical', 'prompt_max_tokens': 65536}])
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(json.dumps({'config_info_list': [model]}).encode())
+            return
+        with (root / 'traex-requests.jsonl').open('a') as record:
+            record.write(json.dumps(body, ensure_ascii=False) + '\n')
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream')
+        self.end_headers()
+        for event, data in [('output', {'response': 'TraeX 回环回复'}), ('done', {'finish_reason': 'stop'})]:
+            self.wfile.write(('event: ' + event + '\ndata: ' + json.dumps(data) + '\n\n').encode())
+
     def do_POST(self):
+        if self.path in ('/api/ide/v1/get_detail_param', '/api/ide/v2/llm_raw_chat'):
+            self.traex()
+            return
         if self.path != '/v1/messages':
             self.send_error(404)
             return

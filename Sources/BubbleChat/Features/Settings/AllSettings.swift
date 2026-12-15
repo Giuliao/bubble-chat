@@ -10,8 +10,55 @@ import ChatCore
     @Published var codexPath = "" { didSet { editingChanged() } }
     @Published var codexHome = "" { didSet { editingChanged() } }
     @Published var codexModel = "" { didSet { editingChanged() } }
-    @Published var dshPath = "" { didSet { editingChanged() } }
+    @Published var dshPath = "" { didSet { invalidateTraexModels(); editingChanged() } }
     @Published var dshModel = "" { didSet { editingChanged() } }
+    @Published private(set) var dshProvider: DSHProvider = .official
+    @Published private(set) var dshTraexModel = ""
+    @Published private(set) var traexModels: [DSHModelOption] = []
+    @Published private(set) var traexLoading = false
+    @Published private(set) var traexError: String?
+    private var traexProbe: (() -> Void)?
+    private var traexRequest = UUID()
+
+    var needsTraexModel: Bool { dshProvider == .traex && dshTraexModel.isEmpty }
+
+    func chooseDSHProvider(_ provider: DSHProvider) {
+        guard dshProvider != provider else { return }
+        dshProvider = provider
+        if provider == .traex { dshTraexModel = ""; refreshTraexModels() }
+        else { invalidateTraexModels() }
+        editingChanged(immediate: true)
+    }
+
+    func chooseTraexModel(_ id: String) {
+        guard dshProvider == .traex, traexModels.contains(where: { $0.id == id }) else { return }
+        dshTraexModel = id
+        editingChanged(immediate: true)
+    }
+
+    private func invalidateTraexModels() {
+        traexRequest = UUID(); traexProbe?(); traexProbe = nil
+        traexLoading = false; traexModels = []; traexError = nil
+    }
+
+    func refreshTraexModels() {
+        invalidateTraexModels()
+        guard dshProvider == .traex, let chat else { return }
+        let token = traexRequest
+        traexLoading = true
+        let path = dshPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let cancel = try chat.discoverTraexModels(dshPath: path.isEmpty ? nil : path) { [weak self] result in
+                guard let self, self.traexRequest == token else { return }
+                self.traexLoading = false; self.traexProbe = nil
+                switch result {
+                case .success(let entries): self.traexModels = entries
+                case .failure(let error): self.traexError = error.localizedDescription
+                }
+            }
+            if traexLoading { traexProbe = cancel }
+        } catch { traexLoading = false; traexError = error.localizedDescription }
+    }
     @Published var dshPermission: AgentPermission = .approval { didSet { editingChanged(immediate: true) } }
     @Published var dshKeyInput = ""
     @Published private(set) var dshKeySaved = false
@@ -42,6 +89,7 @@ import ChatCore
             codexPath = c.codexPath ?? ""; codexHome = c.codexHome ?? ""; codexModel = c.codexModel ?? ""
             piPermission = c.piPermission ?? .approval; codexPermission = c.codexPermission ?? .approval
             dshPath = c.dshPath ?? ""; dshModel = c.dshModel ?? ""; dshPermission = c.dshPermission ?? .approval
+            dshProvider = c.dshProvider ?? .official; dshTraexModel = c.dshTraexModel ?? ""
             dshKeySaved = DSHRuntime.hasSavedKey(at: root)
             saved = c
         }
@@ -53,6 +101,11 @@ import ChatCore
         c.piPath = optional(path); c.piAgentDir = optional(profile); c.model = optional(model)
         c.codexPath = optional(codexPath); c.codexHome = optional(codexHome); c.codexModel = optional(codexModel)
         c.dshPath = optional(dshPath); c.dshModel = optional(dshModel)
+        // Merely browsing the catalog must not replace an already-working provider.
+        if dshProvider == .official { c.dshProvider = c.dshProvider == nil ? nil : .official }
+        else if let selection = optional(dshTraexModel) {
+            c.dshTraexModel = selection; c.dshProvider = .traex
+        }
         if (c.dshPermission ?? .approval) != dshPermission { c.dshPermission = dshPermission }
         if (c.piPermission ?? .approval) != piPermission { c.piPermission = piPermission }
         if (c.codexPermission ?? .approval) != codexPermission { c.codexPermission = codexPermission }
@@ -88,7 +141,8 @@ import ChatCore
             let loginChanged = saved.codexPath != c.codexPath || saved.codexHome != c.codexHome
             var changed = Set<String>()
             if loginChanged || saved.codexModel != c.codexModel || saved.codexPermission != c.codexPermission { changed.insert("codex") }
-            if saved.dshPath != c.dshPath || saved.dshModel != c.dshModel || saved.dshPermission != c.dshPermission { changed.insert("dsh") }
+            if saved.dshPath != c.dshPath || saved.dshProvider != c.dshProvider || saved.dshPermission != c.dshPermission ||
+                ((c.dshProvider == .traex) ? saved.dshTraexModel != c.dshTraexModel : saved.dshModel != c.dshModel) { changed.insert("dsh") }
             if saved.piPath != c.piPath || saved.piAgentDir != c.piAgentDir || saved.model != c.model ||
                 saved.piPermission != c.piPermission || saved.loadPiExtensions != c.loadPiExtensions { changed.insert("pi") }
             try c.saveConnection(at: root); self.saved = c; isError = false; message = ""
@@ -342,7 +396,8 @@ struct AllSettings: View {
                     else { _ = chat.switchAgent(selected) }
                 }
                 .disabled((selected == chat.agentID && !chat.connectionNeedsReload && chat.phase != .offline) ||
-                          !(chat.canChangeSession || chat.phase == .offline) || needsCodexLogin || (connection.canSave && connection.codexLogin.busy))
+                          !(chat.canChangeSession || chat.phase == .offline) || needsCodexLogin ||
+                          (selected == "dsh" && connection.needsTraexModel) || (connection.canSave && connection.codexLogin.busy))
             }
             if needsCodexLogin && selected != chat.agentID {
                 Text("完成下方 Codex 登录后即可切换，当前会话会保留。")
@@ -393,6 +448,46 @@ struct AllSettings: View {
         SettingsCard("DeepSeek Harness", symbol: "terminal") {
             Text("使用系统上已安装的 dsh，不在应用内安装或更新。连接时会检查兼容性，不兼容则保留当前后端。")
                 .font(.caption).foregroundStyle(.secondary)
+            Picker("模型提供方", selection: Binding(get: { connection.dshProvider }, set: { connection.chooseDSHProvider($0) })) {
+                ForEach(DSHProvider.allCases) { provider in Text(provider.label).tag(provider) }
+            }
+            if connection.dshProvider == .traex { traexSettings }
+            else { deepSeekKeySettings }
+            DisclosureGroup("高级设置") {
+                Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 5) {
+                    GridRow { Text("可执行文件"); TextField("自动查找系统 dsh", text: $connection.dshPath) }
+                    if connection.dshProvider == .official {
+                        GridRow { Text("模型"); TextField(DSHRuntime.defaultModel, text: $connection.dshModel) }
+                    }
+                }.padding(.top, 4)
+            }
+            permissions("DSH 工具权限", selection: $connection.dshPermission)
+            Text("常规审批使用 DSH 的工作区沙箱。仅在可以展示操作详情时请求确认。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var traexSettings: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("沿用 DSH Desktop 的 TraeX 插件和有效授权，无需另填 DeepSeek API Key。授权失效时，请在 Desktop 中续登后刷新。")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Picker("模型", selection: Binding(get: { connection.dshTraexModel }, set: { connection.chooseTraexModel($0) })) {
+                    if connection.dshTraexModel.isEmpty { Text("请选择模型").tag("") }
+                    else if !connection.traexModels.contains(where: { $0.id == connection.dshTraexModel }) {
+                        Text(connection.dshTraexModel).tag(connection.dshTraexModel)
+                    }
+                    ForEach(connection.traexModels) { Text($0.name).tag($0.id).help($0.id) }
+                }.disabled(connection.traexModels.isEmpty || connection.traexLoading)
+                Button("刷新模型") { connection.refreshTraexModels() }.disabled(connection.traexLoading)
+            }
+            if connection.traexLoading { ProgressView("正在读取 TraeX 模型…").controlSize(.small) }
+            if let error = connection.traexError { Text(error).font(.caption).foregroundStyle(.orange) }
+        }
+        .onAppear { if connection.traexModels.isEmpty && !connection.traexLoading && connection.traexError == nil { connection.refreshTraexModels() } }
+    }
+
+    @ViewBuilder private var deepSeekKeySettings: some View {
             Text(connection.dshKeySaved ? "当前使用应用专用 API Key。移除后可沿用终端 dsh 的 Key。" : "默认沿用终端 dsh 已保存的 DeepSeek API Key，无需重新输入。")
                 .font(.caption).foregroundStyle(.secondary)
             DisclosureGroup("使用单独的 API Key（可选）") {
@@ -407,16 +502,6 @@ struct AllSettings: View {
             if !connection.dshMessage.isEmpty {
                 Text(connection.dshMessage).font(.caption).foregroundColor(connection.dshError ? .orange : .secondary)
             }
-            DisclosureGroup("高级设置") {
-                Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 5) {
-                    GridRow { Text("可执行文件"); TextField("自动查找系统 dsh", text: $connection.dshPath) }
-                    GridRow { Text("模型"); TextField(DSHRuntime.defaultModel, text: $connection.dshModel) }
-                }.padding(.top, 4)
-            }
-            permissions("DeepSeek 工具权限", selection: $connection.dshPermission)
-            Text("常规审批使用 DSH 的工作区沙箱。仅在可以展示操作详情时请求确认。")
-                .font(.caption).foregroundStyle(.secondary)
-        }
     }
 
     private var codexSection: some View {

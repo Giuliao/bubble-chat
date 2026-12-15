@@ -16,21 +16,54 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
     private var deferred: (String, ActivityMessage?)?
     private let backgroundDirectory: URL?
     private var preset: String { backgroundDirectory != nil ? "read-only" : (configuration.dshPermission == .fullAccess ? "danger-full-access" : "workspace-write") }
-    private var model: String { configuration.dshModel ?? DSHRuntime.defaultModel }
+    var provider: DSHProvider { configuration.dshProvider ?? .official }
+    func backgroundEngine(in directory: URL) throws -> any BackgroundEngine {
+        let adapter = try DSHChatAdapter(root: root, environment: environment, backgroundDirectory: directory, configuration: configuration)
+        return BackgroundAdapterEngine(adapter, directory: directory)
+    }
 
-    init(root: URL, environment: [String: String], backgroundDirectory: URL? = nil) throws {
+    /// A failed change of model/provider may retain the previous route, but never
+    /// silently retain an old executable or a broader tool permission setting.
+    func permitsRouteFallback(to attempted: DSHChatAdapter) -> Bool {
+        configuration.dshPath == attempted.configuration.dshPath &&
+            (configuration.dshPermission ?? .approval) == (attempted.configuration.dshPermission ?? .approval) && changesModelRoute(to: attempted)
+    }
+
+    func changesModelRoute(to attempted: DSHChatAdapter) -> Bool { provider != attempted.provider || model != attempted.model }
+    private var model: String? { provider == .traex ? configuration.dshTraexModel : (configuration.dshModel ?? DSHRuntime.defaultModel) }
+    private var catalogResult: ((Result<[DSHModelOption], Error>) -> Void)?
+    private var afterTraexMount: (() -> Void)?
+    static let traexCatalogFailure = "无法获取 TraeX 模型。请确认 DSH Desktop 的 TraeX 仍已登录并可使用，且本机能访问 TraeX，再刷新模型。"
+
+    init(root: URL, environment: [String: String], backgroundDirectory: URL? = nil, configuration: Configuration? = nil) throws {
         self.backgroundDirectory = backgroundDirectory
-        self.root = root; self.environment = environment; configuration = try Configuration.prepare(at: root)
+        self.root = root; self.environment = environment
+        self.configuration = try configuration ?? Configuration.prepare(at: root)
         super.init()
     }
 
-    func open(_ file: URL) throws {
+    func open(_ file: URL) throws { try openConnection(catalog: false) }
+
+    func loadCatalog(_ completion: @escaping (Result<[DSHModelOption], Error>) -> Void) {
+        catalogResult = completion
+        do { try openConnection(catalog: true) }
+        catch { finishCatalog(.failure(error)) }
+    }
+
+    private func finishCatalog(_ result: Result<[DSHModelOption], Error>) {
+        guard let completion = catalogResult else { return }
+        catalogResult = nil
+        close { [self] in _ = self } // Keep the probe alive until the child and its scratch directory are gone.
+        completion(result)
+    }
+
+    private func openConnection(catalog: Bool) throws {
         phase = .connecting
         let dir = backgroundDirectory ?? root.appendingPathComponent("dsh-ipc/\(UUID().uuidString)", isDirectory: true)
         try DSHRuntime.makePrivate(dir.deletingLastPathComponent())
         try DSHRuntime.makePrivate(dir)
         do {
-            let process = try DSHRuntime.launch(root: root, config: configuration, environment: environment, mailbox: dir, background: backgroundDirectory != nil)
+            let process = try DSHRuntime.launch(root: root, config: configuration, environment: environment, mailbox: dir, background: backgroundDirectory != nil, catalog: catalog)
             let pipe = JSONLChild<Object>(process, label: "DSH") { data in
                 guard let value = try JSONSerialization.jsonObject(with: data) as? Object else { throw ChatFailure("DSH 输出了无效协议记录。") }
                 return value
@@ -47,25 +80,48 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
                 let done = self.exits; self.exits.removeAll(); done.forEach { $0() }
             })
             child = pipe; directory = dir
-            request("initialize", ["protocolVersion": 1, "clientCapabilities": [:], "clientInfo": ["name": "bubble-chat", "version": "1"]]) { [weak self] result in
-                guard let self, !self.retired else { return }
-                guard let reply = try? result.get(), reply["protocolVersion"] as? Int == 1,
-                      (reply["agentInfo"] as? Object)?["name"] as? String == "deepseek-harness-acp" else {
-                    self.fail("系统 dsh 未通过 DeepSeek Harness ACP 兼容性检查。请检查 dsh 版本或在「Agent 连接」指定兼容版本。"); return
+            let cwd = process.currentDirectoryURL?.path ?? dir.path
+            let initialize: () -> Void = { [weak self] in self?.initializeACP(cwd: cwd, catalog: catalog) }
+            // ACP can answer initialize before asynchronous plugins finish mounting.
+            if provider == .traex {
+                afterTraexMount = initialize
+                DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+                    guard let self, self.afterTraexMount != nil else { return }
+                    self.fail("系统 dsh 未确认 TraeX 插件已加载。请检查版本后重试。")
                 }
-                self.request("session/new", ["cwd": process.currentDirectoryURL!.path, "mcpServers": []]) { [weak self] result in
-                    guard let self, !self.retired else { return }
-                    guard let value = try? result.get(), let id = value["sessionId"] as? String, UUID(uuidString: id) != nil,
-                          let options = value["configOptions"] as? [Object],
-                          let selection = options.first(where: { $0["id"] as? String == "model" })?["currentValue"] as? String,
-                          let tuple = try? JSONDecoder().decode([String].self, from: Data(selection.utf8)),
-                          tuple == ["deepseek-official", self.model] else {
-                        self.fail("DSH 未确认所选 DeepSeek 模型，未同步会话。请检查模型或配置。"); return
-                    }
-                    self.session = id; self.phase = .ready
-                }
-            }
+            } else { initialize() }
         } catch { try? FileManager.default.removeItem(at: dir); throw error }
+    }
+
+    private func initializeACP(cwd: String, catalog: Bool) {
+        request("initialize", ["protocolVersion": 1, "clientCapabilities": [:], "clientInfo": ["name": "bubble-chat", "version": "1"]]) { [weak self] result in
+            guard let self, !self.retired else { return }
+            guard let reply = try? result.get(), reply["protocolVersion"] as? Int == 1,
+                  (reply["agentInfo"] as? Object)?["name"] as? String == "deepseek-harness-acp" else {
+                self.fail("系统 dsh 未通过 DeepSeek Harness ACP 兼容性检查。请检查 dsh 版本或在「Agent 连接」指定兼容版本。"); return
+            }
+            self.request("session/new", ["cwd": cwd, "mcpServers": []]) { [weak self] result in
+                guard let self, !self.retired else { return }
+                guard let value = try? result.get(), let id = value["sessionId"] as? String, UUID(uuidString: id) != nil,
+                      let options = DSHModelCatalog(value) else {
+                    self.fail(self.provider == .traex ? Self.traexCatalogFailure : "DSH 未确认所选 DeepSeek 模型，未同步会话。请检查模型或配置。"); return
+                }
+                self.session = id
+                if catalog {
+                    guard options.current == [DSHProvider.official.rawValue, DSHRuntime.defaultModel] else {
+                        self.fail("DSH 未返回兼容的模型目录。"); return
+                    }
+                    let choices = options.choices(for: self.provider)
+                    self.finishCatalog(choices.isEmpty ? .failure(ChatFailure(Self.traexCatalogFailure)) : .success(choices))
+                    return
+                }
+                guard let model = self.model, options.current == [self.provider.rawValue, model],
+                      self.provider != .traex || options.choices(for: .traex).contains(where: { $0.id == model }) else {
+                    self.fail("DSH 未确认所选\(self.provider.chatName)模型，未同步会话。请检查模型或配置。"); return
+                }
+                self.phase = .ready
+            }
+        }
     }
 
     private static func row(_ line: ChatLine) -> Object {
@@ -107,7 +163,7 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
         if managingDelivery { deferred = (text, message); return true }
         let quote = message.flatMap { $0.source == .conversation ? String($0.text.prefix(120)) : nil }
         let token = UUID(); generation = token; terminal = nil; cancellation = false; order = []; output = [:]; tools = [:]
-        notice = nil; progress = "等待 DeepSeek"; turnReasoning = ""
+        notice = nil; progress = "等待 \(provider.chatName)"; turnReasoning = ""
         submittedPrompt.send(message?.id)
         lines.append(ChatLine("user", text, quote: quote, sentAt: Date())); phase = .generating
         request("session/prompt", ["sessionId": session, "prompt": [["type": "text", "text": ChatLine.userPrompt(text, quote: quote)]]]) { [weak self] result in
@@ -190,6 +246,7 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
         for callback in pending { callback(.failure(ChatFailure(text))) }
         for (_, done) in queued { done(false) }
         child?.close()
+        finishCatalog(.failure(ChatFailure(text)))
     }
     private func write(_ envelope: Object) {
         guard let child, !retired else { return }
@@ -234,13 +291,17 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
             case "bubble/receipt":
                 if let id = params["id"] as? String { callbacks.removeValue(forKey: id)?(.success(params)) }
             case "bubble/failure": fail("DSH 本地会话桥接失败。")
+            case "bubble/traexReady":
+                let initialize = afterTraexMount; afterTraexMount = nil; initialize?()
+            case "bubble/traexUnavailable":
+                if provider == .traex { fail("无法在系统 dsh 的 ACP 中加载 TraeX 插件，请检查 dsh、Node.js 和 TraeX 插件版本。") }
             case "bubble/turnEnd":
                 if let session, params["sessionId"] as? String == session, generation != nil { terminal = params["reason"] as? String }
             case "bubble/progress":
                 guard backgroundDirectory == nil, phase == .generating, let session,
                       params["sessionId"] as? String == session else { return }
                 switch params["stage"] as? String {
-                case "waiting": progress = "等待 DeepSeek"
+                case "waiting": progress = "等待 \(provider.chatName)"
                 case "reasoning": progress = "DeepSeek 思考中"
                 case "responding": progress = "正在生成回复"
                 default: break
@@ -255,7 +316,8 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
         let error = (value["error"] as? Object)?["message"] as? String ?? ""
         // Upstream errors may contain headers, provider payloads or old prompt content.
         let auth = error.range(of: "credential|unauthoriz|authentication|401|403", options: [.regularExpression, .caseInsensitive]) != nil
-        done(.failure(ChatFailure(auth ? "DeepSeek 认证失败。请检查终端 dsh 已保存的 API Key，或在「Agent 连接」使用单独的 Key。" : "DSH 返回错误，未自动重发。")))
+        let authMessage = provider == .traex ? Self.traexCatalogFailure : "DeepSeek 认证失败。请检查终端 dsh 已保存的 API Key，或在「Agent 连接」使用单独的 Key。"
+        done(.failure(ChatFailure(auth ? authMessage : "DSH 返回错误，未自动重发。")))
     }
     private func update(_ params: Object) {
         guard phase == .generating, let session, params["sessionId"] as? String == session,
@@ -282,7 +344,7 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
             let result = order.compactMap { output[$0] }.joined(separator: "\n\n")
             if let id = streamingReplyID, let index = lines.lastIndex(where: { $0.id == id }) { lines[index].text = result }
             else {
-                var line = ChatLine("assistant", result, sentAt: Date()); line.agentDisplayName = "DeepSeek"; line.unreadKey = line.id.uuidString
+                var line = ChatLine("assistant", result, sentAt: Date()); line.agentDisplayName = provider.chatName; line.unreadKey = line.id.uuidString
                 streamingReplyID = line.id; lines.append(line)
             }
             progress = "回复中"; if let id = streamingReplyID { liveOutput.send((id, result, false)) }

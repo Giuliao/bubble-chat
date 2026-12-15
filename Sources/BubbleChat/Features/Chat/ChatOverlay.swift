@@ -637,7 +637,7 @@ struct ChatOverlay: View {
     }
 
     private var canSend: Bool {
-        chat.phase == .ready && !chat.connectionNeedsReload
+        chat.phase == .ready && chat.canUseConnectedRoute
             && (!composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !composer.attachments.isEmpty)
     }
 

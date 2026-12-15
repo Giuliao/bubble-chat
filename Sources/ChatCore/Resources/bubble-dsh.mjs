@@ -1,8 +1,10 @@
-import { open, unlink } from 'node:fs/promises';
+import { open, realpath, unlink } from 'node:fs/promises';
 import { watch, constants } from 'node:fs';
-import { join } from 'node:path';
-import { createRequire } from 'node:module';
+import { join, sep } from 'node:path';
+import * as nodeModule from 'node:module';
 import { pathToFileURL } from 'node:url';
+
+const { createRequire } = nodeModule;
 
 // Loaded only in Bubble's dedicated DSH profile, alongside the original ACP server.
 // A private, one-slot mailbox keeps ACP's stdin owned by the upstream transport.
@@ -11,9 +13,8 @@ export const inject = ['sessions', 'agents', 'permissionPresets', 'credentials',
 const bytesLimit = 2_000_000;
 const deepSeekRef = 'DEEPSEEK_API_KEY';
 
-// Only the API key reference is shared, not the credential store or login grants.
 // Parse with the installed DSH's own reader without mounting its writable store.
-export function terminalKeyReader(filename, cliEntry) {
+function credentialReader(filename, cliEntry) {
   let parser;
   return async () => {
     try {
@@ -26,10 +27,59 @@ export function terminalKeyReader(filename, cliEntry) {
         const raw = await file.readFile('utf8');
         if (Buffer.byteLength(raw, 'utf8') > 262144) return undefined;
         const doc = parseCredentialsDocument(renderFlatLayoutMigration?.(raw) ?? raw, filename);
-        return doc.refs.get(deepSeekRef) || undefined;
+        return doc;
       } finally { await file.close(); }
     } catch { return undefined; } // Never surface parser diagnostics, which might contain a secret.
   };
+}
+
+function terminalKeyReader(filename, cliEntry) {
+  const read = credentialReader(filename, cliEntry);
+  return async () => (await read())?.refs.get(deepSeekRef) || undefined;
+}
+
+// Only the TraeX plugin sees these two entries. Bubble does not persist or rotate
+// a Desktop grant; use Desktop to renew it before retrying an expired login.
+async function mountTraex(ctx, config) {
+  const packagePath = await realpath(config.traexPackage);
+  const pluginURL = pathToFileURL(join(packagePath, 'lib/index.js'));
+  const requireLocal = createRequire(pathToFileURL(join(packagePath, 'package.json')));
+  const requireHost = createRequire(pathToFileURL(config.cliEntry));
+  const metadata = requireLocal('./package.json');
+  if (metadata.name !== '@bytedance-dev/dsh-provider-traex') throw new Error('Unexpected plugin');
+  const inside = pathToFileURL(packagePath + sep).href;
+  const hook = nodeModule.registerHooks({ resolve(specifier, context, next) {
+    if (!context.parentURL?.startsWith(inside) || !specifier.startsWith('@deepseek-ai/')) return next(specifier, context);
+    // Resolve host peers from the same CLI module graph (including shared LLM types).
+    return next(specifier, { ...context, parentURL: pathToFileURL(config.cliEntry).href });
+  } });
+  let plugin;
+  try { plugin = await import(pluginURL.href); } finally { hook.deregister(); }
+  const { LlmError } = await import(pathToFileURL(requireHost.resolve('@deepseek-ai/dsh-llm')).href);
+  const read = credentialReader(config.traexCredentials, config.cliEntry);
+  const staticRef = 'TRAEX_CODEBASE_JWT', grantKey = 'provider-traex/oauth';
+  const scoped = ctx.isolate('credentials').isolate('userQuestions').isolate('launchEnvironment');
+  // Do not resolve this account from the caller's project or user dotenv files.
+  scoped.reflect.provide('launchEnvironment', { get: () => undefined });
+  scoped.reflect.provide('credentials', {
+    async resolve(ref) {
+      if (ref !== staticRef) return undefined;
+      const value = (await read())?.refs.get(staticRef);
+      return value ? { value, source: 'file' } : undefined;
+    },
+    async readRecord(key) {
+      if (key !== grantKey) return undefined;
+      const record = (await read())?.records.get(grantKey);
+      if (!record) return undefined;
+      if (record.kind !== 'grant' || !(record.payload?.expires > Date.now())) {
+        throw new LlmError('TraeX Desktop sign-in needs renewal', 'AUTH');
+      }
+      return record;
+    },
+    async describe() { return { configured: false, writable: false }; },
+    async modifyRecord() { throw new LlmError('TraeX credentials are read-only in Bubble', 'AUTH'); },
+  });
+  await scoped.plugin({ name: plugin.name, inject: ['llm', 'credentials'], apply: plugin.apply }, {});
 }
 
 function useTerminalKey(ctx, config) {
@@ -56,6 +106,17 @@ function write(method, params) {
 }
 
 export function apply(ctx, config) {
+  if (!config.traexPackage) return applyBridge(ctx, config);
+  return mountTraex(ctx, config).then(() => {
+    applyBridge(ctx, config);
+    write('bubble/traexReady', {});
+  }).catch(() => {
+    write('bubble/traexUnavailable', {});
+    throw new Error('Cannot load the TraeX provider in this ACP runtime');
+  });
+}
+
+function applyBridge(ctx, config) {
   useTerminalKey(ctx, config);
   if (config.background) ctx.tools.guard(() => 'Background requests cannot execute tools');
   const directory = config.directory;

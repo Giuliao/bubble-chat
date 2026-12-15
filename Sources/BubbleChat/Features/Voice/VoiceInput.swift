@@ -169,7 +169,7 @@ import SwiftUI
             } else { failure(.permission) }
             return
         }
-        guard chat.phase == .ready, !chat.connectionNeedsReload else {
+        guard chat.phase == .ready, chat.canUseConnectedRoute else {
             abandon()
             if chat.phase == .offline { chat.connect() }
             let hint = chat.connectionNeedsReload ? "请先在聊天窗口重新连接，再使用语音输入。" : "请稍后再按录音快捷键。"

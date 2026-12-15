@@ -8,15 +8,24 @@ public final class ChatSession: ChatAdapterState {
     private let environment: [String: String]
     private let registry: AgentRegistry
     public var availableAgents: [AgentRegistration] { registry.backends }
-    public var agentName: String { registry.backends.first(where: { $0.id == agentID })?.name ?? agentID }
-    public var messagePlaceholder: String {
-        guard let name = registry.backends.first(where: { $0.id == agentID })?.name, !name.isEmpty else { return "给 Agent 发消息…" }
-        return "给 \(name) 发消息…"
-    }
+    public var agentName: String { (active as? DSHChatAdapter)?.provider.chatName ?? registry.backends.first(where: { $0.id == agentID })?.name ?? agentID }
+    public var messagePlaceholder: String { "给 \(agentName.isEmpty ? "Agent" : agentName) 发消息…" }
+    let committedRouteChanged = PassthroughSubject<Void, Never>()
+    public var canUseConnectedRoute: Bool { !connectionNeedsReload || retainsPreviousDSHRoute }
     @Published public private(set) var agentID: String
     @Published public private(set) var currentSessionFile: URL?
     public let removedSession = PassthroughSubject<String, Never>()
     public var archive: SessionArchive { SessionArchive(root: root) }
+
+    /// Discover the account's TraeX models without opening or synchronizing the active conversation.
+    @discardableResult public func discoverTraexModels(dshPath: String?, completion: @escaping (Result<[DSHModelOption], Error>) -> Void) throws -> () -> Void {
+        var configuration = try Configuration.prepare(at: root)
+        configuration.dshPath = dshPath
+        configuration.dshProvider = .traex
+        let probe = try DSHChatAdapter(root: root, environment: environment, configuration: configuration)
+        probe.loadCatalog(completion)
+        return { probe.close {} }
+    }
     public func backgroundAgent(timeout: TimeInterval = 20, output: BackgroundAgent.Output = .shortLine) -> BackgroundAgent {
         BackgroundAgent(chat: self, timeout: timeout, output: output) { [weak self] in
             guard let self, let factory = self.registry.backends.first(where: { $0.id == self.agentID })?.makeBackground else {
@@ -25,8 +34,10 @@ public final class ChatSession: ChatAdapterState {
             let directory = self.root.appendingPathComponent("background/\(UUID().uuidString)", isDirectory: true)
             try DSHRuntime.makePrivate(directory.deletingLastPathComponent())
             try DSHRuntime.makePrivate(directory)
-            do { return try factory(self.root, self.environment, directory) }
-            catch { try? FileManager.default.removeItem(at: directory); throw error }
+            do {
+                if let dsh = self.active as? DSHChatAdapter { return try dsh.backgroundEngine(in: directory) }
+                return try factory(self.root, self.environment, directory)
+            } catch { try? FileManager.default.removeItem(at: directory); throw error }
         }
     }
     public var canChangeSession: Bool { phase == .ready && !managingDelivery }
@@ -39,6 +50,7 @@ public final class ChatSession: ChatAdapterState {
     private var stored: [ChatLine] = []
     private var persistenceFailure: String?
     @Published public private(set) var connectionNeedsReload = false
+    private var retainsPreviousDSHRoute = false
 
     private var openingAgentID: String?
     private var pendingReloads = Set<String>()
@@ -46,7 +58,7 @@ public final class ChatSession: ChatAdapterState {
 
     public func applyConnectionChanges(for agents: Set<String>) {
         pendingReloads.formUnion(agents.filter { $0 == agentID || $0 == openingAgentID })
-        if agents.contains(agentID) { connectionNeedsReload = true }
+        if agents.contains(agentID) { retainsPreviousDSHRoute = false; connectionNeedsReload = true }
         schedulePendingReload()
     }
 
@@ -139,6 +151,9 @@ public final class ChatSession: ChatAdapterState {
                                 try JSONEncoder().encode(id).write(to: self.root.appendingPathComponent("agent-selection.json"), options: .atomic)
                             }
                             self.candidate = nil; self.openingAgentID = nil; self.links.removeAll(); self.active = adapter
+                            self.retainsPreviousDSHRoute = false
+                            if let old = previous as? DSHChatAdapter, let new = adapter as? DSHChatAdapter,
+                               old.changesModelRoute(to: new) { self.committedRouteChanged.send() }
                             self.pendingReloads = self.pendingReloads.intersection([id])
                             self.agentID = id; self.currentSessionFile = file; self.connectionNeedsReload = self.pendingReloads.contains(id)
                             self.stored = synchronized; adapter.state.lines = synchronized; self.lines = synchronized
@@ -157,8 +172,12 @@ public final class ChatSession: ChatAdapterState {
         handshake?.cancel(); handshake = nil
         let failed = candidate; candidate = nil; openingAgentID = nil; failed?.close { _ = failed }
         pendingReloads = pendingReloads.intersection([agentID])
+        if connectionNeedsReload, pendingReloads.isEmpty, previous?.state.phase == .ready,
+           let old = previous as? DSHChatAdapter, let attempted = failed as? DSHChatAdapter {
+            retainsPreviousDSHRoute = old.permitsRouteFallback(to: attempted)
+        }
         phase = previous?.state.phase ?? .offline
-        notice = reason
+        notice = retainsPreviousDSHRoute ? "\(reason) 仍在使用\(agentName)。" : reason
         schedulePendingReload()
     }
 
@@ -198,7 +217,7 @@ public final class ChatSession: ChatAdapterState {
     }
 
     @discardableResult public func send(_ input: String, replyingTo message: ActivityMessage? = nil) -> Bool {
-        guard phase == .ready, candidate == nil, persistenceFailure == nil, !connectionNeedsReload else { return false }
+        guard phase == .ready, candidate == nil, persistenceFailure == nil, canUseConnectedRoute else { return false }
         return active?.send(input, replyingTo: message) ?? false
     }
     public func abort() { if candidate == nil { active?.abort() } }

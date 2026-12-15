@@ -64,35 +64,51 @@ public enum DSHRuntime {
         throw ChatFailure("未找到系统已安装的 dsh。请检查终端的 dsh，或在「Agent 连接」指定其绝对路径。")
     }
 
-    static func launch(root: URL, config: Configuration, environment: [String: String], mailbox: URL, background: Bool = false) throws -> Process {
+    static func launch(root: URL, config: Configuration, environment: [String: String], mailbox: URL,
+                       background: Bool = false, catalog: Bool = false) throws -> Process {
         let homeDirectory = environment["HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
             ?? FileManager.default.homeDirectoryForCurrentUser
         let executable = try resolveExecutable(config.dshPath, environment: environment, homeDirectory: homeDirectory)
         guard let bridge = Bundle.main.url(forResource: "bubble-dsh", withExtension: "mjs")
             ?? Bundle.module.url(forResource: "bubble-dsh", withExtension: "mjs") else { throw ChatFailure("应用缺少 DSH 桥接资源。") }
         try makePrivate(home(root))
-        let cwd = background ? mailbox.appendingPathComponent("workspace", isDirectory: true) : root.appendingPathComponent("dsh-workspace", isDirectory: true)
+        let cwd = (background || catalog) ? mailbox.appendingPathComponent("workspace", isDirectory: true) : root.appendingPathComponent("dsh-workspace", isDirectory: true)
         try makePrivate(cwd)
-        let hasKey = hasSavedKey(at: root)
+        let provider = config.dshProvider ?? .official
+        let model = provider == .traex ? config.dshTraexModel : (config.dshModel ?? defaultModel)
+        if !catalog && model == nil { throw ChatFailure("请在「Agent 连接」选择一个 TraeX 模型。") }
+        let hasKey = provider == .official && hasSavedKey(at: root)
         let customEndpoint = !hasKey && ["DEEPSEEK_BASE_URL", "DEEPSEEK_SEARCH_BASE_URL"].contains { !(environment[$0] ?? "").isEmpty }
-        // Keep access to terminal credentials out of custom gateway launches.
-        let credentialFile = customEndpoint ? mailbox.appendingPathComponent("ambient-credentials.json") : credentials(root)
-        var bridgeConfig: Object = ["directory": mailbox.path, "background": background]
-        if !hasKey && !customEndpoint {
-            let terminalHome = environment["DSH_HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
-                ?? homeDirectory.appendingPathComponent(".dsh", isDirectory: true)
-            bridgeConfig["terminalCredentials"] = terminalHome.appendingPathComponent(".credentials.yaml").path
-            bridgeConfig["cliEntry"] = executable.resolvingSymlinksInPath().path
+        let terminalHome = environment["DSH_HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
+            ?? homeDirectory.appendingPathComponent(".dsh", isDirectory: true)
+        let store = terminalHome.appendingPathComponent(".credentials.yaml").path
+        let cliEntry = executable.resolvingSymlinksInPath().path
+        let credentialFile = (customEndpoint || provider == .traex)
+            ? mailbox.appendingPathComponent("ambient-credentials.json") : credentials(root)
+        var bridgeConfig: Object = ["directory": mailbox.path, "background": background || catalog]
+        if provider == .traex {
+            let package = terminalHome.appendingPathComponent("profiles/desktop/node_modules/@bytedance-dev/dsh-provider-traex", isDirectory: true)
+            guard FileManager.default.fileExists(atPath: package.appendingPathComponent("package.json").path) else {
+                throw ChatFailure("未找到 DSH Desktop 的 TraeX 插件。请在使用同一 DSH_HOME 的 Desktop 中启用 TraeX，再刷新模型。")
+            }
+            bridgeConfig["traexPackage"] = package.resolvingSymlinksInPath().path
+            bridgeConfig["traexCredentials"] = store
+            bridgeConfig["cliEntry"] = cliEntry
+        } else if !hasKey && !customEndpoint {
+            bridgeConfig["terminalCredentials"] = store
+            bridgeConfig["cliEntry"] = cliEntry
         }
         // Do not share native logs across candidates. The complete canonical transcript is the recovery source.
-        let officialOnly = hasKey || bridgeConfig["terminalCredentials"] != nil
+        let officialOnly = provider == .traex || hasKey || bridgeConfig["terminalCredentials"] != nil
+        let initialRoute: Object = catalog ? ["provider": DSHProvider.official.rawValue, "model": defaultModel]
+            : ["provider": provider.rawValue, "model": model ?? defaultModel]
         var patch: [Object] = [
             ["id": "credentials", "config": ["path": credentialFile.path]],
             ["id": "session-persistence-jsonl", "config": ["root": mailbox.appendingPathComponent("native").path]],
             ["id": "session-log-deepseek", "config": ["enabled": false]],
             ["id": "session-telemetry-otel", "disabled": true],
             ["id": "compaction-basic", "config": ["auto": false]],
-            ["id": "acp", "config": ["provider": "deepseek-official", "model": config.dshModel ?? defaultModel]],
+            ["id": "acp", "config": initialRoute],
             ["insert": [["id": "bubble-dsh", "name": bridge.path, "config": bridgeConfig]]]
         ]
         if officialOnly {

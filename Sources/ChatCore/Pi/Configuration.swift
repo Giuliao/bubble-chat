@@ -14,6 +14,8 @@ public struct Configuration: Decodable, Equatable {
     public var codexHome: String?
     public var dshPath: String?
     public var dshModel: String?
+    public var dshProvider: DSHProvider?
+    public var dshTraexModel: String?
     public var dshPermission: AgentPermission?
     public var piPath: String?
     public var model: String?
@@ -43,7 +45,8 @@ public struct Configuration: Decodable, Equatable {
         guard var json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw ChatFailure("app.json 不是有效的配置对象，未写入。") }
         for (key, text) in [("piPath", piPath), ("piAgentDir", piAgentDir), ("model", model), ("codexPath", codexPath), ("codexModel", codexModel), ("codexHome", codexHome),
                             ("piPermission", piPermission?.rawValue), ("codexPermission", codexPermission?.rawValue),
-                            ("dshPath", dshPath), ("dshModel", dshModel), ("dshPermission", dshPermission?.rawValue)] {
+                            ("dshPath", dshPath), ("dshModel", dshModel), ("dshProvider", dshProvider?.rawValue),
+                            ("dshTraexModel", dshTraexModel), ("dshPermission", dshPermission?.rawValue)] {
             let v = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if v.isEmpty { json.removeValue(forKey: key) } else { json[key] = v }
         }
