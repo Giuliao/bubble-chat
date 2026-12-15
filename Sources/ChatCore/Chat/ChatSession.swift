@@ -8,14 +8,77 @@ public final class ChatSession: ChatAdapterState {
     private let environment: [String: String]
     private let registry: AgentRegistry
     public var availableAgents: [AgentRegistration] { registry.backends }
+    @Published public private(set) var isDetectingAgents = false
+    private var shellExecutables: [String: URL] = [:]
+    private var didDetectAgents = false
+    private var connectAfterDetection = false
+
     private var installedAgents: [AgentRegistration] {
-        let configuration = try? Configuration.read(at: root)
-        return registry.backends.filter { $0.executable == nil || $0.executable?(configuration, environment) != nil }
+        let config = try? Configuration.read(at: root)
+        return registry.backends.filter { agent in
+            guard let configuredPath = agent.configuredPath else { return true }
+            let path = configuredPath(config)
+            return AgentExecutable.locate(agent.id, override: path, environment: environment) != nil
+                || (path?.isEmpty != false && shellExecutable(for: agent.id) != nil)
+        }
     }
     public func isAgentInstalled(_ id: String) -> Bool { installedAgents.contains { $0.id == id } }
     private var preferredInstalledID: String {
         let installed = installedAgents
         return installed.first(where: { $0.id == registry.defaultID })?.id ?? installed.first?.id ?? ""
+    }
+    private var savedAgentID: String? {
+        guard let data = try? Data(contentsOf: root.appendingPathComponent("agent-selection.json")) else { return nil }
+        return try? JSONDecoder().decode(String.self, from: data)
+    }
+
+    private func shellExecutable(for id: String) -> URL? {
+        shellExecutables[id].flatMap { AgentExecutable.isExecutable($0.path) ? $0 : nil }
+    }
+
+    /// Use the same lookup order for detection and launch. Only the selected CLI's
+    /// directory is added to the child PATH; no other shell values are imported.
+    public func agentLaunchEnvironment(for id: String) -> [String: String] {
+        var env = environment
+        let configured = registry.backends.first { $0.id == id }?.configuredPath?(try? Configuration.read(at: root))
+        if configured?.isEmpty != false, AgentExecutable.locate(id, override: nil, environment: env) == nil,
+           let executable = shellExecutable(for: id) {
+            let directory = executable.deletingLastPathComponent().path
+            if !directory.contains(":") {
+                env["PATH"] = ([directory] + AgentExecutable.directories(env)).joined(separator: ":")
+            }
+        }
+        return env
+    }
+
+    public func refreshAgentDiscovery() {
+        refreshAgentDiscovery { LoginShellDiscovery.discover($0, environment: $1) }
+    }
+
+    func refreshAgentDiscovery(using discover: @escaping @Sendable ([String], [String: String]) -> [String: URL]) {
+        guard !ending, !isDetectingAgents else { return }
+        let config = try? Configuration.read(at: root)
+        let missing = registry.backends.compactMap { agent -> String? in
+            guard let path = agent.configuredPath, path(config)?.isEmpty != false,
+                  AgentExecutable.locate(agent.id, override: nil, environment: environment) == nil else { return nil }
+            return agent.id
+        }
+        didDetectAgents = true
+        guard !missing.isEmpty else { objectWillChange.send(); shellExecutables = [:]; return }
+        isDetectingAgents = true
+        let env = environment
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let found = discover(missing, env)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.ending else { return }
+                self.shellExecutables = found
+                self.isDetectingAgents = false
+                if self.connectAfterDetection {
+                    self.connectAfterDetection = false
+                    self.connect()
+                }
+            }
+        }
     }
     public var agentName: String { (active as? DSHChatAdapter)?.provider.chatName ?? registry.backends.first(where: { $0.id == agentID })?.name ?? (agentID.isEmpty ? "未连接" : agentID) }
     public var messagePlaceholder: String { "给 \(agentName.isEmpty ? "Agent" : agentName) 发消息…" }
@@ -31,7 +94,7 @@ public final class ChatSession: ChatAdapterState {
         var configuration = try Configuration.prepare(at: root)
         configuration.dshPath = dshPath
         configuration.dshProvider = .official
-        let probe = try DSHChatAdapter(root: root, environment: environment, configuration: configuration)
+        let probe = try DSHChatAdapter(root: root, environment: agentLaunchEnvironment(for: "dsh"), configuration: configuration)
         probe.loadCatalog(completion)
         return { probe.close {} }
     }
@@ -55,7 +118,7 @@ public final class ChatSession: ChatAdapterState {
             try DSHRuntime.makePrivate(directory)
             do {
                 if let dsh = self.active as? DSHChatAdapter { return try dsh.backgroundEngine(in: directory) }
-                return try factory(self.root, self.environment, directory)
+                return try factory(self.root, self.agentLaunchEnvironment(for: self.agentID), directory)
             } catch { try? FileManager.default.removeItem(at: directory); throw error }
         }
     }
@@ -112,18 +175,24 @@ public final class ChatSession: ChatAdapterState {
         agentID = ""
         super.init()
         agentID = preferredInstalledID
-        if let data = try? Data(contentsOf: root.appendingPathComponent("agent-selection.json")),
-           let id = try? JSONDecoder().decode(String.self, from: data), isAgentInstalled(id) {
-            agentID = id
-        }
+        if let id = savedAgentID, isAgentInstalled(id) { agentID = id }
     }
 
     public func connect() {
         guard phase == .offline, candidate == nil, !ending else { return }
         do {
             _ = try Configuration.prepare(at: root)
-            let target = isAgentInstalled(agentID) ? agentID : preferredInstalledID
-            guard !target.isEmpty else { notice = "未检测到受支持的 Agent CLI。请先安装，或在「Agent 连接」填写可执行文件路径。"; return }
+            if !didDetectAgents { refreshAgentDiscovery() }
+            let saved = savedAgentID
+            // A saved terminal-only CLI gets a chance before selecting a fallback.
+            if isDetectingAgents && (saved.map { !isAgentInstalled($0) } ?? !isAgentInstalled(registry.defaultID)) {
+                connectAfterDetection = true
+                return
+            }
+            let target: String
+            if currentSessionFile != nil, isAgentInstalled(agentID) { target = agentID }
+            else { target = saved.flatMap { isAgentInstalled($0) ? $0 : nil } ?? preferredInstalledID }
+            guard !target.isEmpty else { notice = "未检测到受支持的 Agent CLI。请先安装，或在「Agent 连接」重新检测或填写可执行文件路径。"; return }
             let file = try archive.savedActive() ?? archive.list().first?.file ?? archive.makeEmpty()
             select(target, file: file)
         } catch { notice = error.localizedDescription }
@@ -136,6 +205,7 @@ public final class ChatSession: ChatAdapterState {
         do {
             _ = try Configuration.prepare(at: root)
             let file = try currentSessionFile ?? archive.savedActive() ?? archive.list().first?.file ?? archive.makeEmpty()
+            connectAfterDetection = false
             select(id, file: file)
             return true
         } catch { notice = error.localizedDescription; return false }
@@ -146,7 +216,7 @@ public final class ChatSession: ChatAdapterState {
         do {
             guard let registrar = registry.backends.first(where: { $0.id == id }) else { throw ChatFailure("未注册的聊天后端。") }
             let transcript = try archive.canonicalTranscript(for: file)
-            let adapter = try registrar.make(root, environment)
+            let adapter = try registrar.make(root, agentLaunchEnvironment(for: id))
             attempt = UUID(); let token = attempt
             openingAgentID = id; pendingReloads.remove(id)
             candidate = adapter; phase = .connecting; notice = nil

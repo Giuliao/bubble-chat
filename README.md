@@ -126,7 +126,7 @@ open dist/BubbleChat.app
 
 ## 切换聊天后端
 
-「设置 → Agent 连接」可以选择已安装的 Pi、Codex、DeepSeek 或 MiniMax MCode。启动时保留上次仍可用的 CLI；未保存或已卸载时，按列表顺序选第一个已安装项。不探测登录状态、不安装 CLI。手动选择后点「切换后端」。
+「设置 → Agent 连接」可以选择已安装的 Pi、Codex、DeepSeek 或 MiniMax MCode。启动时保留上次仍可用的 CLI；未保存或已卸载时，按列表顺序选第一个已安装项。不探测登录状态、不安装 CLI。手动选择后点「切换后端」。指定的可执行文件路径优先且不会静默回退。否则先查应用 PATH 和常见安装目录（MCode 包括 `~/.minimax-code/bin`）；找不到时异步用当前 macOS 账户的默认登录 shell（支持 zsh、bash、fish 和常见 POSIX shell）查找，带超时。探测会加载 shell 的启动配置，只缓存所需 CLI 的路径，不导入其他终端环境变量，也不启动 CLI 或采用别名/函数。在「Agent 连接」可点「重新检测」更新缓存，不会切换正在使用的后端。
 
 安装 Codex CLI 后，点 Codex 区的「启用专用配置并登录…」即可由应用创建并保存专用目录、检查登录，并在需要时打开默认浏览器授权。页面显示「专用配置已登录」后，再点「切换后端」。已有专用配置可直接点「在浏览器登录…」或检查状态；登录不会自动切换后端，也不会触发聊天请求。授权由 Codex CLI 完成，文件凭据由 CLI 保存在 `~/.config/bubble-chat/codex-profile`，不改动终端的配置、MCP 或登录。
 

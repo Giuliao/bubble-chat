@@ -197,7 +197,7 @@ import ChatCore
         guard usesDedicatedCodex, !codexLogin.busy else { return }
         codexLogin = .checking
         do {
-            try loginProcess.start(.status, at: root) { [weak self] result in
+            try loginProcess.start(.status, at: root, environment: chat?.agentLaunchEnvironment(for: "codex") ?? ProcessInfo.processInfo.environment) { [weak self] result in
                 guard let self else { return }
                 switch result {
                 case .exited(0):
@@ -218,7 +218,7 @@ import ChatCore
         guard usesDedicatedCodex, !codexLogin.busy, !hasUnsavedCodexPath, !hasUnsavedCodexHome else { return }
         codexLogin = .authorizing
         do {
-            try loginProcess.start(.login, at: root) { [weak self] result in
+            try loginProcess.start(.login, at: root, environment: chat?.agentLaunchEnvironment(for: "codex") ?? ProcessInfo.processInfo.environment) { [weak self] result in
                 guard let self else { return }
                 switch result {
                 case .exited(0): self.codexLogin = .idle; self.refreshCodexLogin(reloadOnSuccess: true)
@@ -396,7 +396,7 @@ struct AllSettings: View {
             Picker("聊天后端", selection: Binding(get: { selected }, set: { navigation.selectedAgent = $0 })) {
                 if selected.isEmpty { Text("未检测到已安装后端").tag("") }
                 ForEach(chat.availableAgents, id: \.id) { agent in
-                    Text(agent.name + (chat.isAgentInstalled(agent.id) ? "" : "（未检测到）")).tag(agent.id)
+                    Text(agent.name + (chat.isAgentInstalled(agent.id) ? "" : chat.isDetectingAgents ? "（检测中）" : "（未检测到）")).tag(agent.id)
                 }
             }
             HStack {
@@ -410,6 +410,14 @@ struct AllSettings: View {
                 .disabled((selected == chat.agentID && !chat.connectionNeedsReload && chat.phase != .offline) ||
                           !(chat.canChangeSession || chat.phase == .offline) || needsCodexLogin ||
                           selected.isEmpty || (selected == "dsh" && connection.needsDSHModel) || (connection.canSave && connection.codexLogin.busy))
+            }
+            HStack {
+                Button("重新检测") {
+                    guard !connection.canSave || connection.applyEdits() else { return }
+                    chat.refreshAgentDiscovery()
+                }.disabled(chat.isDetectingAgents)
+                 .help("先搜索常见安装目录，再用默认登录 shell 查找未发现的 CLI。")
+                if chat.isDetectingAgents { ProgressView("正在检测本机 Agent…").controlSize(.small) }
             }
             if needsCodexLogin && selected != chat.agentID {
                 Text("完成下方 Codex 登录后即可切换，当前会话会保留。")

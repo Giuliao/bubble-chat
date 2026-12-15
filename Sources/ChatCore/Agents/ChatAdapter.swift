@@ -62,7 +62,7 @@ public struct AgentRegistration {
     public let id: String
     public let name: String
     public let make: (URL, [String: String]) throws -> any ChatAdapter
-    var executable: ((Configuration?, [String: String]) -> URL?)?
+    var configuredPath: ((Configuration?) -> String?)?
     let makeBackground: ((URL, [String: String], URL) throws -> any BackgroundEngine)?
     public init(id: String, name: String, make: @escaping (URL, [String: String]) throws -> any ChatAdapter,
                 background: ((URL, [String: String], URL) throws -> any BackgroundEngine)?) {
@@ -99,7 +99,7 @@ public struct AgentRegistry {
                                  make: @escaping (URL, [String: String]) throws -> any ChatAdapter,
                                  background: ((URL, [String: String], URL) throws -> any BackgroundEngine)? = nil) -> AgentRegistration {
         var entry = AgentRegistration(id: id, name: name, make: make, background: background)
-        entry.executable = { config, env in AgentExecutable.locate(id, override: config?[keyPath: path], environment: env) }
+        entry.configuredPath = { $0?[keyPath: path] }
         return entry
     }
 }
