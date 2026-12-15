@@ -422,7 +422,7 @@ struct ChatOverlay: View {
                 let activityDates = Dictionary(activity.messages.map { ($0.id, $0.date) }, uniquingKeysWith: { _, newer in newer })
                 let guide = ConversationGuide(lines: chat.lines, fallbackDates: activityDates)
                 ScrollViewReader { scroll in
-                    ScrollView {
+                    GlassScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             ForEach(chat.lines) { line in
                                 VStack(alignment: .leading, spacing: 4) {
@@ -551,7 +551,7 @@ struct ChatOverlay: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).padding(.horizontal, 20)
             } else {
                 ScrollViewReader { scroll in
-                ScrollView {
+                GlassScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(activity.messages.reversed()) { message in
                             VStack(alignment: .leading, spacing: 4) {

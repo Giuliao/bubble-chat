@@ -1,4 +1,5 @@
 import SwiftUI
+import BubbleDesktop
 import RSSFeature
 
 private final class FeedEditor: ObservableObject {
@@ -115,7 +116,7 @@ struct RSSHistoryView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Button { selection.id = nil; selection.detail = nil } label: { Label("返回 RSS 历史", systemImage: "chevron.left") }
                 if let digest = selection.detail, digest.id == id {
-                    ScrollView {
+                    GlassScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             Text("当时的完整总结").font(.headline)
                             MarkdownMessage(source: digest.summary).equatable()
@@ -149,7 +150,7 @@ struct RSSHistoryView: View {
             Text("还没有 RSS 推送。可在设置中添加订阅。").font(.callout).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ScrollView {
+            GlassScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(rss.history) { entry in
                         Button { selection.id = entry.id } label: {
