@@ -37,6 +37,10 @@ private final class CaptionPanel: NSPanel {
         isReleasedWhenClosed = false; ignoresMouseEvents = true; level = .statusBar
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]; animationBehavior = .none
         contentView = surface
+        #if BUBBLE_UI_TEST_HOST
+        title = "Bubble Chat Preview"
+        setAccessibilityIdentifier("bubble.preview.panel")
+        #endif
         stack.autoresizingMask = [.width, .height]
         stack.frame = surface.bounds
         stack.wantsLayer = true // Clearing the drawing surface must not clear the glass behind it.

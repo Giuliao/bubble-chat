@@ -8,7 +8,18 @@ import CompanionFeature
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+    #if BUBBLE_UI_TEST_HOST
+    // The separate test app never opens the user's configuration or starts live services.
+    private static func makeTestSession() -> ChatSession {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("BubbleChatUITest-\(UUID().uuidString)", isDirectory: true)
+        do { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]) }
+        catch { fatalError("Cannot create a private UI test configuration directory") }
+        return ChatSession(root: root, environment: [:], registry: AgentRegistry(backends: [], defaultID: ""))
+    }
+    let session = AppDelegate.makeTestSession()
+    #else
     let session = ChatSession()
+    #endif
     var panel: ChatPanel!, statusItem: NSStatusItem!
     private let statusMenu = NSMenu()
     private var statusMenuPresentation: AnyObject?
@@ -150,6 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             host.sizingOptions = []
             let window = NSWindow(contentViewController: host)
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]; window.title = "Bubble Chat 设置"; window.isReleasedWhenClosed = false
+            window.setAccessibilityIdentifier("settings.window")
             window.contentMinSize = NSSize(width: 640, height: 360)
             let room = (panel?.screen ?? NSScreen.main)?.visibleFrame.size ?? NSSize(width: 1100, height: 800)
             window.setContentSize(NSSize(width: min(800, room.width - 30), height: min(480, room.height - 64)))
@@ -163,7 +175,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     // A normal-level Settings window can sit behind Finder without losing its state.
     func applicationDidBecomeActive(_ note: Notification) {
         preferencesWindow?.level = .floating
+        #if !BUBBLE_UI_TEST_HOST
         companion.refreshAccessibility()
+        #endif
     }
     func applicationDidResignActive(_ note: Notification) { preferencesWindow?.level = .normal }
 
@@ -231,9 +245,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }.store(in: &unreadObservers)
         watchUnread()
         // Do not activate or order the chat panel on screen during launch.
+        #if !BUBBLE_UI_TEST_HOST
         session.connect(); monitors.start(); companion.start(); voice.start(); rss.start()
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
+        #endif
     }
     private func configureStatusMenu(_ menu: NSMenu) {
         #if compiler(>=6.4)

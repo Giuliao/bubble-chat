@@ -268,7 +268,11 @@ struct AllSettings: View {
                     Label(SettingsPage.voice.rawValue, systemImage: SettingsPage.voice.icon).tag(SettingsPage.voice)
                 }
                 Section("桌面气泡") {
-                    ForEach(SettingsPage.allCases.filter(\.isBubble)) { page in Label(page.rawValue, systemImage: page.icon).tag(page) }
+                    ForEach(SettingsPage.allCases.filter(\.isBubble)) { page in
+                        Label(page.rawValue, systemImage: page.icon)
+                            .accessibilityIdentifier(page == .placement ? "settings.bubble.placement" : "settings.bubble.\(page.icon)")
+                            .tag(page)
+                    }
                 }
                 Section("服务") {
                     ForEach(SettingsPage.allCases.filter { !$0.isBubble && $0 != .theme && $0 != .voice }) { page in Label(page.rawValue, systemImage: page.icon).tag(page) }
@@ -295,7 +299,11 @@ struct AllSettings: View {
                     Button("打开配置目录", action: openFolder)
                     Button("诊断日志", action: openDiagnostics); Spacer()
                     let page = navigation.page ?? .theme
-                    if page == .theme || page.isBubble { Button("预览冒泡", action: preview).buttonStyle(.borderedProminent) }
+                    if page == .theme || page.isBubble {
+                        Button("预览冒泡", action: preview)
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("settings.bubble.preview")
+                    }
                 }.padding(12)
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }.frame(minWidth: 640, minHeight: 360)

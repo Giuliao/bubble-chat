@@ -2,3 +2,7 @@
 .build/
 .swiftpm/
 dist/
+spec/node_modules/
+spec/.vitepress/cache/
+spec/.vitepress/dist/
+BubbleChatUI.xcodeproj/

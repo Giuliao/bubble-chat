@@ -1,0 +1,48 @@
+name: BubbleChatUI
+targets:
+  BubbleChatUITestHost:
+    type: application
+    platform: macOS
+    sources: [Sources/BubbleChat]
+    dependencies:
+      - package: BubbleChatPackage
+        products: [ChatCore, BubbleDesktop, RSSFeature, VoiceFeature, CompanionFeature, MonitoringFeature]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.bubble-chat.ui-test-host
+        INFOPLIST_KEY_CFBundleDisplayName: Bubble Chat UI Test
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) BUBBLE_UI_TEST_HOST
+  BubbleChatUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources: [Tests/BubbleChatUITests]
+    dependencies:
+      - target: BubbleChatUITestHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.bubble-chat.ui-tests
+        TEST_TARGET_NAME: BubbleChatUITestHost
+options:
+  deploymentTarget:
+    macOS: '13.0'
+  minimumXcodeGenVersion: '2.41.0'
+settings:
+  base:
+    SWIFT_VERSION: '5.0'
+    GENERATE_INFOPLIST_FILE: YES
+    CODE_SIGN_IDENTITY: '-'
+    CODE_SIGN_STYLE: Manual
+    ENABLE_APP_SANDBOX: NO
+packages:
+  BubbleChatPackage:
+    path: .
+schemes:
+  BubbleChatUI:
+    build:
+      targets:
+        BubbleChatUITestHost: all
+        BubbleChatUITests: [test]
+    test:
+      targets:
+        - name: BubbleChatUITests
+          parallelizable: false
