@@ -1,6 +1,5 @@
 import Foundation
 import AppKit
-import SwiftUI
 import Testing
 @testable import ChatCore
 @testable import BubbleDesktop
@@ -51,36 +50,57 @@ struct WindowAndHistoryTests {
         #expect(clamped.minX == start.minX && clamped.maxY == start.maxY)
     }
 
-    @Test func resizeArcStaysBetweenWindowAndComposerBorders() {
+    @Test func resizeZonesAndAnchorsWorkAtMinimumAndExpandedSizes() {
+        typealias Edge = ChatWindowSizing.ResizeEdge
         for size in [ChatWindowSizing.minimum, CGSize(width: 720, height: 500)] {
-            let window = CGRect(origin: .zero, size: size)
-            let side = ChatResizeArc.hitSide
-            let grip = CGRect(x: size.width - side, y: size.height - side, width: side, height: side)
-            let stroke = ChatResizeArc().path(in: grip).strokedPath(ChatResizeArc.strokeStyle)
-            let bounds = stroke.boundingRect
-            let composerInset = ChatWindowSizing.composerInset
-            // Include a one-point safety margin on both sides of the stroke.
-            let shellInterior = RoundedRectangle(cornerRadius: ChatWindowSizing.cornerRadius - 2)
-                .path(in: window.insetBy(dx: 2, dy: 2))
-            let composer = RoundedRectangle(cornerRadius: ChatWindowSizing.composerCornerRadius + 1)
-                .path(in: CGRect(x: composerInset - 1, y: size.height - composerInset - 61,
-                                 width: size.width - 2 * composerInset + 2, height: 62))
-            #expect(!bounds.isEmpty && grip.contains(bounds))
-            let stepsX = Int(ceil(bounds.width * 4)), stepsY = Int(ceil(bounds.height * 4))
-            var strokePixels = 0, spills = 0
-            for x in 0...stepsX {
-                for y in 0...stepsY {
-                    let point = CGPoint(x: bounds.minX + CGFloat(x) / 4, y: bounds.minY + CGFloat(y) / 4)
-                    guard stroke.contains(point) else { continue }
-                    strokePixels += 1
-                    if !shellInterior.contains(point) || composer.contains(point) { spills += 1 }
+            let bounds = CGRect(origin: .zero, size: size)
+            let original = CGRect(origin: CGPoint(x: -550, y: 83), size: size)
+            for edge in Edge.allCases {
+                let hit = edge.rect(in: bounds)
+                #expect(bounds.contains(hit))
+                #expect(ChatWindowSizing.resizeEdge(at: CGPoint(x: hit.midX, y: hit.midY), in: bounds) == edge)
+                let direction = edge.direction
+                let expanded = edge.resized(original, by: CGPoint(x: 21 * direction.x, y: 17 * direction.y))
+                #expect(expanded.width == size.width + 21 * abs(direction.x))
+                #expect(expanded.height == size.height + 17 * abs(direction.y))
+                let clamped = edge.resized(original, by: CGPoint(x: -1000 * direction.x, y: -1000 * direction.y))
+                #expect(clamped.width == (direction.x == 0 ? size.width : ChatWindowSizing.minimum.width))
+                #expect(clamped.height == (direction.y == 0 ? size.height : ChatWindowSizing.minimum.height))
+                for frame in [expanded, clamped] {
+                    #expect(direction.x < 0 ? frame.maxX == original.maxX : frame.minX == original.minX)
+                    #expect(direction.y < 0 ? frame.maxY == original.maxY : frame.minY == original.minY)
                 }
             }
-            #expect(strokePixels > 0 && spills == 0)
+            #expect(ChatWindowSizing.resizeEdge(at: CGPoint(x: bounds.midX, y: bounds.midY), in: bounds) == nil)
+            #expect(ChatWindowSizing.resizeEdge(at: CGPoint(x: 24, y: bounds.maxY - 24), in: bounds) == nil)
         }
     }
 
-    @MainActor @Test func panelRejectsUndersizedNativeAndProgrammaticFrames() {
+    @MainActor @Test func resizeCursorHasOpaqueInkOnBothSidesOfTheHotSpot() throws {
+        let cursor = ChatResizeCursor.forEdge(.bottomRight)
+        #expect(cursor.hotSpot == CGPoint(x: 12, y: 12))
+        let reps = cursor.image.representations.compactMap { $0 as? NSBitmapImageRep }
+        #expect(Set(reps.map(\.pixelsWide)) == [24, 48])
+        for rep in reps {
+            let size = rep.pixelsWide
+            let quarter = size / 4
+            let middle = size / 2
+            func hasSolidInk(xRange: Range<Int>, yRange: Range<Int>) -> Bool {
+                xRange.contains { x in
+                    yRange.contains { y in
+                        guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+                        return color.alphaComponent >= 0.99 && color.redComponent < 0.15
+                    }
+                }
+            }
+            #expect(hasSolidInk(xRange: quarter..<middle, yRange: quarter..<middle))
+            #expect(hasSolidInk(xRange: middle..<(size - quarter), yRange: middle..<(size - quarter)))
+            let corner = try #require(rep.colorAt(x: 0, y: 0))
+            #expect(corner.alphaComponent == 0)
+        }
+    }
+
+    @MainActor @Test func panelRejectsUndersizedProgrammaticFrames() {
         _ = NSApplication.shared
         let minimum = ChatWindowSizing.minimum
         let panel = ChatPanel(contentRect: CGRect(x: 150, y: 160, width: 540, height: 390))
