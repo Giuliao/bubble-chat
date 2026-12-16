@@ -1,3 +1,18 @@
+<script setup>
+import { ref } from 'vue'
+
+const ripplePreview = ref(null)
+
+function replayRipple() {
+  const image = ripplePreview.value?.querySelector('img')
+  if (!image) return
+  // A fresh URL restarts the animation even if the previous image is cached.
+  const url = new URL(image.src)
+  url.searchParams.set('replay', String(Date.now()))
+  image.src = url.href
+}
+</script>
+
 # 桌面气泡与外观
 
 ## 入口
@@ -6,9 +21,29 @@
 
 ## 入场涟漪
 
-![新气泡出现后荡开两圈波纹，随后停稳](../assets/bubble-ripple.webp)
+<div ref="ripplePreview">
 
-动图由生产使用的 AppKit 渲染器离屏生成；背景为演示衬底，不是桌面录屏。
+![新气泡逐字显示「新消息到了，冒个泡。」，荡开两圈波纹后停稳](../assets/bubble-ripple.webp)
+
+</div>
+
+<button class="ripple-replay" type="button" @click="replayRipple">↻ 重播动图</button>
+
+动图加载后播放一次，然后停在完整文字。可以点击「重播动图」再看一次。画面由应用使用的 AppKit 组件离屏渲染，背景为演示衬底，并非桌面录屏。
+
+<style scoped>
+.ripple-replay {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 6px;
+  padding: 4px 12px;
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-1);
+  font-size: 14px;
+}
+.ripple-replay:hover {
+  border-color: var(--vp-c-brand-1);
+}
+</style>
 
 在「位置与打字」可调主屏幕六个位置、堆叠方向和打字速度（8–80 字/秒，默认 32）。「入场涟漪」默认开启：每段气泡首次进入可见队列时轻轻浮起，荡开两圈短暂波纹；流式追加、换行和重新排版不会重播，也不改变打字速度或停留时间。关闭该开关只取消涟漪；系统启用「减少动态效果」时不播放涟漪、打字和淡出。点「预览冒泡」可试用 Markdown 示例，不调用模型。设置自动保存到 `~/.config/bubble-chat/bubbles.json`。
 

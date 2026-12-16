@@ -9,7 +9,8 @@ set -- "$work"/*.png
 [ "$#" -eq 37 ] || { printf '%s\n' '气泡帧数量不正确，保留现有动图。' >&2; exit 1; }
 # Keep the final frame longer so readers can see the settled bubble.
 last="$work/036.png"
-set -- -loop 2 -lossless -d 40
+# Play once and keep the full text on screen. The spec page offers manual replay.
+set -- -loop 1 -lossless -d 40
 for frame in "$work"/*.png; do
     [ "$frame" = "$last" ] && break
     set -- "$@" "$frame"
