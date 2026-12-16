@@ -2,6 +2,9 @@ import CoreGraphics
 
 public enum ChatWindowSizing {
     public static let minimum = CGSize(width: 386, height: 280)
+    public static let cornerRadius: CGFloat = 18
+    public static let composerInset: CGFloat = 10
+    public static let composerCornerRadius: CGFloat = 12
     public static let titleHeight: CGFloat = 48
     public static let titleActionsWidth: CGFloat = 120
     private static let resizeEdge: CGFloat = 5

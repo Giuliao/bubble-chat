@@ -6,7 +6,7 @@ import BubbleDesktop
 
 private struct ChatGlass: NSViewRepresentable {
     func makeNSView(context: Context) -> FrostedBackdrop {
-        let effect = FrostedBackdrop(); effect.roundCorners(18); return effect
+        let effect = FrostedBackdrop(); effect.roundCorners(ChatWindowSizing.cornerRadius); return effect
     }
     func updateNSView(_ view: FrostedBackdrop, context: Context) {}
 }
@@ -21,17 +21,6 @@ private enum ChatStatusIndicator {
     }
 }
 
-
-private struct ResizeArc: Shape {
-    func path(in rect: CGRect) -> Path {
-        // A short, concentric stroke just inside the panel's rounded corner.
-        let radius = min(rect.width, rect.height) * 0.57
-        let center = CGPoint(x: rect.maxX - radius - 4, y: rect.maxY - radius - 4)
-        var path = Path()
-        path.addArc(center: center, radius: radius, startAngle: .degrees(15), endAngle: .degrees(75), clockwise: false)
-        return path
-    }
-}
 
 // A dedicated handle keeps resizing separate from the title strip's move gesture.
 private struct ResizeGrip: NSViewRepresentable {
@@ -332,17 +321,22 @@ struct ChatOverlay: View {
                 if prefs.value.chatFrostedGlass && !reduceTransparency && backgroundOpacity < 1 {
                     ChatGlass().allowsHitTesting(false).accessibilityHidden(true)
                 }
-                RoundedRectangle(cornerRadius: 18).fill(panelColor.opacity(backgroundOpacity))
+                RoundedRectangle(cornerRadius: ChatWindowSizing.cornerRadius).fill(panelColor.opacity(backgroundOpacity))
             }
         }
-        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.primary.opacity(0.13), lineWidth: 1).allowsHitTesting(false))
+        .overlay {
+            RoundedRectangle(cornerRadius: ChatWindowSizing.cornerRadius)
+                .strokeBorder(Color.primary.opacity(0.13), lineWidth: 1).allowsHitTesting(false)
+        }
         .overlay(alignment: .bottomTrailing) {
-            ResizeArc()
-                .stroke(Color.primary.opacity(0.62), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
-                .frame(width: 24, height: 24)
-                .accessibilityHidden(true)
+            ResizeGrip()
+                .frame(width: ChatResizeArc.hitSide, height: ChatResizeArc.hitSide)
+                .help("拖动以调整窗口大小").accessibilityLabel("调整窗口大小")
                 .overlay {
-                    ResizeGrip().help("拖动以调整窗口大小").accessibilityLabel("调整窗口大小")
+                    ChatResizeArc()
+                        .stroke(Color(white: scheme == .dark ? 0.75 : 0.32), style: ChatResizeArc.strokeStyle)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
         }
         .onAppear { composer.configure(root: chat.root); composer.useSession(chat.currentSessionFile) }
@@ -531,15 +525,15 @@ struct ChatOverlay: View {
                 }
                 .buttonStyle(.plain).padding(.horizontal, 9).padding(.vertical, 7)
             }
-            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: ChatWindowSizing.composerCornerRadius))
             .overlay {
-                RoundedRectangle(cornerRadius: 12)
+                RoundedRectangle(cornerRadius: ChatWindowSizing.composerCornerRadius)
                     .strokeBorder(composer.dropTargeted ? accent : accent.opacity(composer.inputFocused ? 0.48 : 0),
                                   lineWidth: composer.dropTargeted ? 1.5 : 1)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            .padding(10)
+            .padding(ChatWindowSizing.composerInset)
             .popover(isPresented: mentionPresented, arrowEdge: .bottom) {
                 ReferencePicker(composer: composer, accent: accent) { chooseFiles(fromMention: true) }
             }

@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import SwiftUI
 import Testing
 @testable import ChatCore
 @testable import BubbleDesktop
@@ -48,6 +49,35 @@ struct WindowAndHistoryTests {
         #expect(clamped.size == minimum)
         #expect(minimum == CGSize(width: 386, height: 280))
         #expect(clamped.minX == start.minX && clamped.maxY == start.maxY)
+    }
+
+    @Test func resizeArcStaysBetweenWindowAndComposerBorders() {
+        for size in [ChatWindowSizing.minimum, CGSize(width: 720, height: 500)] {
+            let window = CGRect(origin: .zero, size: size)
+            let side = ChatResizeArc.hitSide
+            let grip = CGRect(x: size.width - side, y: size.height - side, width: side, height: side)
+            let stroke = ChatResizeArc().path(in: grip).strokedPath(ChatResizeArc.strokeStyle)
+            let bounds = stroke.boundingRect
+            let composerInset = ChatWindowSizing.composerInset
+            // Include a one-point safety margin on both sides of the stroke.
+            let shellInterior = RoundedRectangle(cornerRadius: ChatWindowSizing.cornerRadius - 2)
+                .path(in: window.insetBy(dx: 2, dy: 2))
+            let composer = RoundedRectangle(cornerRadius: ChatWindowSizing.composerCornerRadius + 1)
+                .path(in: CGRect(x: composerInset - 1, y: size.height - composerInset - 61,
+                                 width: size.width - 2 * composerInset + 2, height: 62))
+            #expect(!bounds.isEmpty && grip.contains(bounds))
+            let stepsX = Int(ceil(bounds.width * 4)), stepsY = Int(ceil(bounds.height * 4))
+            var strokePixels = 0, spills = 0
+            for x in 0...stepsX {
+                for y in 0...stepsY {
+                    let point = CGPoint(x: bounds.minX + CGFloat(x) / 4, y: bounds.minY + CGFloat(y) / 4)
+                    guard stroke.contains(point) else { continue }
+                    strokePixels += 1
+                    if !shellInterior.contains(point) || composer.contains(point) { spills += 1 }
+                }
+            }
+            #expect(strokePixels > 0 && spills == 0)
+        }
     }
 
     @MainActor @Test func panelRejectsUndersizedNativeAndProgrammaticFrames() {
