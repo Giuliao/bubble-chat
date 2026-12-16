@@ -49,18 +49,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         },
         trace: { [log] event in log.note(event) }))
     lazy var voice = VoiceInput(chat: session, log: log, prefs: prefs)
-    lazy var monitors = MonitorCoordinator(chat: session, log: log, show: { [weak self] in self?.deliver($0, from: .monitor, trace: $1) })
+    lazy var monitors = MonitorCoordinator(chat: session, log: log, show: { [weak self] text, trace, localText in
+        self?.deliver(text, from: .monitor, trace: trace, localText: localText)
+    })
     lazy var companion = Companion(chat: session, log: log, show: { [weak self] in self?.deliver($0, from: .conversation, trace: $1) },
                                   preview: { [weak self] in self?.bubbles.showMonitorAlert($0, trace: $1) })
-    private func deliver(_ text: String, from source: ActivityMessage.Source, trace: String) {
+    private func deliver(_ text: String, from source: ActivityMessage.Source, trace: String, localText: String? = nil) {
+        guard !quitting else { return }
         let id = UUID()
         let date = Date()
+        // The local CPU snapshot shouldn't wait for chat delivery or model generation.
+        if let localText { bubbles.showMonitorAlert(localText, trace: trace) }
         session.recordDelivery(text, source: source, id: id, at: date) { [weak self] recorded in
             guard let self, !self.quitting else { return }
             let sessionName = recorded ? self.session.currentSessionFile?.lastPathComponent : nil
-            let result = self.recordActivity(text, source: source, at: date, id: id, sessionName: sessionName)
+            let result = self.recordActivity(localText ?? text, source: source, at: date, id: id, sessionName: sessionName)
             self.log.note("delivery id=\(trace) source=\(source.rawValue) history=\(result.rawValue) session=\(recorded ? "recorded" : "not_recorded")")
-            self.bubbles.showMonitorAlert(text, trace: trace)
+            if localText == nil { self.bubbles.showMonitorAlert(text, trace: trace) }
         }
     }
     @discardableResult private func recordActivity(_ text: String, source: ActivityMessage.Source, at date: Date, id: UUID, sessionName: String?) -> ActivityHistory.RecordResult {

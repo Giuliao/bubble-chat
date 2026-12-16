@@ -8,20 +8,24 @@ import ChatCore
     @Published private(set) var cpuStatus = "未启用"
     @Published private(set) var weatherStatus = "未启用"
     @Published private(set) var configError: String?
-    private let file: URL, advisor: BackgroundAgent, show: (String, String) -> Void
+    // Third argument is the richer local presentation, not main-conversation context.
+    private let file: URL, advisor: BackgroundAgent, show: (String, String, String?) -> Void
     private let log: DiagnosticLog
     private var cpuState: String?
-    private var cpuTimer: Timer?, weatherTask: Task<Void, Never>?, notifications = Set<AnyCancellable>()
+    private var cpuTimer: Timer?, cpuRanking: Task<Void, Never>?, weatherTask: Task<Void, Never>?
+    private var notifications = Set<AnyCancellable>()
     private var weatherGeneration = UUID()
     private var lastCPU: (CPUReading, TimeInterval)?, cpu = CPURule(), weather = WeatherRule()
     private var active = false
     private var suspended = false
-    init(chat: ChatSession, log: DiagnosticLog, show: @escaping (String, String) -> Void) {
+    init(chat: ChatSession, log: DiagnosticLog, show: @escaping (String, String, String?) -> Void) {
         file = chat.root.appendingPathComponent("monitors.json"); advisor = chat.backgroundAgent(); self.show = show; self.log = log
         options = (try? JSONDecoder().decode(MonitorOptions.self, from: Data(contentsOf: file))) ?? MonitorOptions()
         let center = NSWorkspace.shared.notificationCenter
         center.publisher(for: NSWorkspace.willSleepNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
-            guard let self else { return }; self.suspended = true; self.lastCPU = nil; self.cpu = CPURule(); self.stopWeather(); self.advisor.cancel()
+            guard let self else { return }
+            self.suspended = true; self.lastCPU = nil; self.cpu = CPURule()
+            self.cancelCPURanking(); self.stopWeather(); self.advisor.cancel()
         }.store(in: &notifications)
         center.publisher(for: NSWorkspace.didWakeNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self else { return }; self.suspended = false; self.lastCPU = nil
@@ -29,7 +33,10 @@ import ChatCore
         }.store(in: &notifications)
     }
     func start() { active = true; startCPU(); restartWeather() }
-    func stop() { active = false; cpuTimer?.invalidate(); cpuTimer = nil; stopWeather(); advisor.cancel() }
+    func stop() {
+        active = false; cpuTimer?.invalidate(); cpuTimer = nil
+        cancelCPURanking(); stopWeather(); advisor.cancel()
+    }
     private func save() {
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -43,25 +50,41 @@ import ChatCore
         if old.weatherEnabled != options.weatherEnabled || old.location != options.location {
             if old.location != options.location { weather = WeatherRule() }; restartWeather()
         }
-        if !options.piAdviceEnabled || old.cpuEnabled != options.cpuEnabled || old.weatherEnabled != options.weatherEnabled || old.location != options.location { advisor.cancel() }
+        if !options.piAdviceEnabled || old.cpuEnabled != options.cpuEnabled || old.weatherEnabled != options.weatherEnabled ||
+            old.location != options.location || old.shareCPUAppNames != options.shareCPUAppNames { advisor.cancel() }
     }
-    private func emit(_ alert: MonitorAlert) {
-        let id = UUID().uuidString
-        let kind: String
-        switch alert { case .cpu: kind = "cpu"; case .weather: kind = "weather" }
-        log.note("monitor kind=\(kind) id=\(id) threshold_triggered agent_advice=\(options.piAdviceEnabled)")
-        show(alert.title + " " + alert.localAdvice, id)
+    private func emit(_ alert: MonitorAlert, id: String = UUID().uuidString, cpuTop: [CPUUsageEntry] = []) {
+        let shareNames = options.piAdviceEnabled && options.shareCPUAppNames == true
+        let localText = alert.notification(cpuTop: cpuTop)
+        let conversation = alert.notification(cpuTop: cpuTop, includeAppNames: shareNames, includeProcessNames: false)
+        if case .cpu = alert { show(conversation, id, localText) }
+        else { show(conversation, id, nil) }
         guard options.piAdviceEnabled else { return }
         let adviceID = UUID().uuidString
         log.note("monitor id=\(id) advice_id=\(adviceID) requesting_agent")
-        advisor.request(prompt: alert.prompt, trace: { [log] status in
+        advisor.request(prompt: alert.advicePrompt(cpuTop: cpuTop, shareCPUAppNames: shareNames), trace: { [log] status in
             log.note("agent source=monitor id=\(adviceID) \(status)")
         }) { [weak self] text in
-            if let text { self?.show("Agent 建议：" + text, adviceID) }
+            if let text { self?.show("Agent 建议：" + text, adviceID, nil) }
+        }
+    }
+    private func cancelCPURanking() { cpuRanking?.cancel(); cpuRanking = nil }
+
+    private func collectRanking(for alert: MonitorAlert) {
+        let id = UUID().uuidString
+        log.note("monitor kind=cpu id=\(id) threshold_triggered agent_advice=\(options.piAdviceEnabled)")
+        cancelCPURanking()
+        cpuRanking = Task { [weak self] in
+            let ranking = await CPUProcessSampler.top()
+            guard !Task.isCancelled, let self, self.active, !self.suspended, self.options.cpuEnabled else { return }
+            self.cpuRanking = nil
+            self.log.note("monitor kind=cpu id=\(id) ranking=\(ranking.isEmpty ? "unavailable" : "sampled")")
+            self.emit(alert, id: id, cpuTop: ranking)
         }
     }
     private func startCPU() {
         cpuTimer?.invalidate(); cpuTimer = nil; lastCPU = nil; cpu = CPURule()
+        cancelCPURanking()
         cpuState = nil
         guard options.cpuEnabled else { cpuStatus = "未启用"; traceCPU("disabled"); return }
         cpuStatus = "正在采样…"; traceCPU("sampling"); sampleCPU()
@@ -84,7 +107,7 @@ import ChatCore
         cpuStatus = value.map { "当前 \(Int($0.rounded()))%" } ?? "正在采样…"
         let interval = now - t
         if let alert = cpu.observe(percent: value, interval: interval) {
-            traceCPU("alerted"); emit(alert)
+            traceCPU("alerted"); collectRanking(for: alert)
         } else if interval > 2.5 || value == nil {
             traceCPU("sample_gap")
         } else if let value {
@@ -110,7 +133,11 @@ import ChatCore
                     self.weatherStatus = "已更新 · \(forecast.current.celsius.formatted(.number.precision(.fractionLength(1))))°C"
                     let threshold = min(20, max(2, self.options.temperatureChange))
                     self.log.note("weather fetch_succeeded")
-                    if let alert = self.weather.evaluate(current: forecast.current, hourly: forecast.hourly, threshold: threshold, now: now) { self.emit(alert) }
+                    if let alert = self.weather.evaluate(current: forecast.current, hourly: forecast.hourly, threshold: threshold, now: now) {
+                        let id = UUID().uuidString
+                        self.log.note("monitor kind=weather id=\(id) threshold_triggered agent_advice=\(self.options.piAdviceEnabled)")
+                        self.emit(alert, id: id)
+                    }
                     else { self.log.note("weather no_new_alert") }
                 } catch {
                     guard !Task.isCancelled, let self, self.weatherGeneration == generation else { return }

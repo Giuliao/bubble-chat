@@ -21,7 +21,12 @@ struct MonitorSettings: View {
             GroupBox("CPU") {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle("CPU 占用过高时预警", isOn: $monitor.options.cpuEnabled)
-                    Text("每秒采样；严格高于 90% 持续 10 秒触发。\(monitor.cpuStatus)").font(.caption).foregroundStyle(.secondary)
+                    Text("每秒读取整机占用；严格高于 90% 持续 10 秒时，短时采样并显示占用前三名。\(monitor.cpuStatus)").font(.caption).foregroundStyle(.secondary)
+                    Toggle("允许 Agent 看到排行中的应用名", isOn: Binding(
+                        get: { monitor.options.shareCPUAppNames == true },
+                        set: { monitor.options.shareCPUAppNames = $0 }
+                    )).disabled(!monitor.options.cpuEnabled || !monitor.options.piAdviceEnabled)
+                    Text("默认只分享名次和占用率。打开后，应用名也可进入聊天上下文；独立进程名仍只在本机显示。").font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             GroupBox("天气") {
@@ -39,7 +44,7 @@ struct MonitorSettings: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             Toggle("另外请当前 Agent 生成建议", isOn: $monitor.options.piAdviceEnabled)
-            Text(monitor.configError ?? "先显示本地提醒；只把触发数值交给模型，不发送聊天或坐标。App 退出后不监控。").font(.caption).foregroundStyle(.secondary)
+            Text(monitor.configError ?? "先显示本地提醒。Agent 建议不发送聊天、坐标或进程详情；共享应用名由上方开关控制。App 退出后不监控。").font(.caption).foregroundStyle(.secondary)
         }.onAppear {
             guard !draft.initialized else { return }; draft.initialized = true
             draft.lat = monitor.options.latitude.map { String($0) } ?? ""

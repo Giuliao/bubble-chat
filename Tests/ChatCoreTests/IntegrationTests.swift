@@ -69,8 +69,8 @@ struct IntegrationTests {
         let savedSessions = try file.subpathsOfDirectory(atPath: root.appendingPathComponent("sessions").path)
         let advisor = IsolatedPiRequester(root: root, environment: env); defer { advisor.cancel() }
         var advice: String?, adviserFinished = false
-        #expect(advisor.request(prompt: MonitorAlert.cpu(latest: 95, peak: 98, duration: 10).prompt) { text in advice = text; adviserFinished = true })
-        #expect(!advisor.request(prompt: MonitorAlert.weather(nowC: 22, forecastC: 12, minutesAhead: 60).prompt) { _ in })
+        #expect(advisor.request(prompt: MonitorAlert.cpu(latest: 95, peak: 98, duration: 10).advicePrompt()) { text in advice = text; adviserFinished = true })
+        #expect(!advisor.request(prompt: MonitorAlert.weather(nowC: 22, forecastC: 12, minutesAhead: 60).advicePrompt()) { _ in })
         try await wait("独立 pi 建议") { adviserFinished }
         #expect(advice == "气泡就绪")
         adviserFinished = false; advice = nil
