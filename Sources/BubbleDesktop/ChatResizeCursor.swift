@@ -9,7 +9,30 @@ import AppKit
     private static let rising = make(angle: .pi / 4)
     private static let falling = make(angle: -.pi / 4)
 
+    private static let systemLook: [ChatWindowSizing.ResizeEdge: NSCursor] = {
+        guard #available(macOS 15.0, *) else { return [:] }
+        return Dictionary(uniqueKeysWithValues: ChatWindowSizing.ResizeEdge.allCases.map { edge in
+            let position: NSCursor.FrameResizePosition
+            switch edge {
+            case .left: position = .left
+            case .right: position = .right
+            case .top: position = .top
+            case .bottom: position = .bottom
+            case .topLeft: position = .topLeft
+            case .topRight: position = .topRight
+            case .bottomLeft: position = .bottomLeft
+            case .bottomRight: position = .bottomRight
+            }
+            let original = NSCursor.frameResize(position: position, directions: .all)
+            // Use the original artwork and hotspot, but not the window frame's automatic cursor.
+            let cursor = NSCursor(image: original.image, hotSpot: original.hotSpot)
+            return (edge, cursor)
+        })
+    }()
+
     static func forEdge(_ edge: ChatWindowSizing.ResizeEdge) -> NSCursor {
+        if let cursor = systemLook[edge] { return cursor }
+        // These macOS releases have no public API for the diagonal window cursor image.
         let direction = edge.direction
         if direction.y == 0 { return horizontal }
         if direction.x == 0 { return vertical }

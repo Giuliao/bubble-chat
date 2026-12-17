@@ -76,7 +76,25 @@ struct WindowAndHistoryTests {
         }
     }
 
-    @MainActor @Test func resizeCursorHasOpaqueInkOnBothSidesOfTheHotSpot() throws {
+    @MainActor @Test func resizeCursorPreservesTheSystemArtworkAndHotSpot() throws {
+        guard #available(macOS 15.0, *) else { return }
+        let edges: [(ChatWindowSizing.ResizeEdge, NSCursor.FrameResizePosition)] = [
+            (.left, .left), (.right, .right), (.top, .top), (.bottom, .bottom),
+            (.topLeft, .topLeft), (.topRight, .topRight),
+            (.bottomLeft, .bottomLeft), (.bottomRight, .bottomRight)
+        ]
+        for (edge, position) in edges {
+            let original = NSCursor.frameResize(position: position, directions: .all)
+            let cursor = ChatResizeCursor.forEdge(edge)
+            #expect(cursor.hotSpot == original.hotSpot)
+            #expect(cursor.image.size == original.image.size)
+            let artwork = try #require(cursor.image.tiffRepresentation)
+            #expect(artwork == original.image.tiffRepresentation)
+        }
+    }
+
+    @MainActor @Test func fallbackResizeCursorHasOpaqueInkOnBothSidesOfTheHotSpot() throws {
+        if #available(macOS 15.0, *) { return }
         let cursor = ChatResizeCursor.forEdge(.bottomRight)
         #expect(cursor.hotSpot == CGPoint(x: 12, y: 12))
         let reps = cursor.image.representations.compactMap { $0 as? NSBitmapImageRep }
