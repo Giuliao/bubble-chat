@@ -20,19 +20,63 @@ struct CaptionStackTests {
         #expect(stack.backdrops.map(\.frame) == r)
         #expect(stack.backdrops.allSatisfy { $0.radius > 0 && $0.opacity == 1 })
         try #require(r[0].maxY + 12 <= r[1].minY); #expect(r[0].height > 50)
-        // Exercise AppKit's actual glyph drawing, not just model rectangles. Use a known
-        // scaled backing store and inspect every scanline of the transparent gutter.
+        // The gutter can contain a soft shadow but never a solid plate.
         let rep = try #require(stack.bitmapImageRepForCachingDisplay(in: stack.bounds)); stack.cacheDisplay(in: stack.bounds, to: rep)
-        let scaleY = CGFloat(rep.pixelsHigh) / stack.bounds.height
         func alphaAt(_ y: CGFloat) -> CGFloat {
-            // NSBitmapImageRep pixel rows start at the top of the cached image.
-            let py = min(rep.pixelsHigh-1, max(0, Int(y * scaleY)))
-            let px = Int(20 * CGFloat(rep.pixelsWide) / stack.bounds.width)
-            return rep.colorAt(x: px, y: py)?.alphaComponent ?? -1
+            pixel(rep, in: stack, at: CGPoint(x: r[0].minX + 6, y: y))?.alphaComponent ?? -1
         }
         #expect(alphaAt(r[0].midY) > 0.5); #expect(alphaAt(r[1].midY) > 0.5)
-        for y in Int(r[0].maxY + 1)..<Int(r[1].minY - 1) { #expect(alphaAt(CGFloat(y)) < 0.02) }
+        for y in Int(r[0].maxY + 1)..<Int(r[1].minY - 1) { #expect(alphaAt(CGFloat(y)) < 0.4) }
     }
+    @MainActor @Test func shadowSeparatesEachPlateWithoutTintingItsInteriorAndFadesWithIt() throws {
+        let stack = CaptionStack(frame: .zero)
+        let screen = CGRect(x: -500, y: 0, width: 800, height: 600)
+        var feed = BubbleFeed(), options = BubbleOptions()
+        options.theme = .light; options.anchor = .bottomRight; options.bubbleBackgroundOpacity = 0.55
+        options = options.forDisplay(systemDark: false)
+        feed.update(UUID(), text: "测试阴影 Test shadow", final: true, now: 0)
+        func sample(at time: Double, with options: BubbleOptions) throws -> (CGRect, CGRect, NSBitmapImageRep) {
+            feed.advance(now: time, seconds: 1, animate: false, fadeDuration: 1)
+            let frame = stack.update(items: feed.visible, screen: screen, options: options)
+            stack.setFrameSize(frame.size)
+            let plate = try #require(stack.backdrops.first?.frame)
+            let rep = try #require(stack.bitmapImageRepForCachingDisplay(in: stack.bounds))
+            stack.cacheDisplay(in: stack.bounds, to: rep)
+            return (frame, plate, rep)
+        }
+        let (frame, plate, image) = try sample(at: 0, with: options)
+        #expect(screen.contains(frame))
+        #expect(frame.minX + plate.maxX == screen.maxX - 20)
+        #expect(frame.maxY - plate.maxY == screen.minY + 20)
+        let below = CGPoint(x: plate.midX, y: plate.maxY + 3)
+        let above = CGPoint(x: plate.midX, y: plate.minY - 3)
+        let bottomAlpha = try #require(pixel(image, in: stack, at: below)).alphaComponent
+        let topAlpha = try #require(pixel(image, in: stack, at: above)).alphaComponent
+        #expect(bottomAlpha > 0.07 && bottomAlpha < 0.3)
+        #expect(bottomAlpha > topAlpha)
+        let inside = try #require(pixel(image, in: stack, at: CGPoint(x: plate.midX, y: plate.maxY - 3)))
+        #expect(abs(inside.alphaComponent - 0.55) < 0.02)
+        let (_, _, fading) = try sample(at: 1.5, with: options)
+        let fadingAlpha = try #require(pixel(fading, in: stack, at: below)).alphaComponent
+        #expect(abs(fadingAlpha - bottomAlpha / 2) < 0.02)
+
+        options.bezelColor.alpha = 0
+        let (transparent, transparentPlate, _) = try sample(at: 1.5, with: options)
+        #expect(transparent.size == transparentPlate.size)
+        options.bubbleFrostedGlass = true
+        let (_, glassPlate, glass) = try sample(at: 1.5, with: options)
+        #expect((pixel(glass, in: stack, at: CGPoint(x: glassPlate.midX, y: glassPlate.maxY + 3))?.alphaComponent ?? 0) > 0.03)
+        #expect((pixel(glass, in: stack, at: CGPoint(x: glassPlate.midX, y: glassPlate.maxY - 3))?.alphaComponent ?? -1) == 0)
+    }
+
+    @MainActor private func pixel(_ rep: NSBitmapImageRep, in view: NSView, at point: CGPoint) -> NSColor? {
+        // NSBitmapImageRep starts at the top, like CaptionStack's local coordinates.
+        let x = Int(point.x * CGFloat(rep.pixelsWide) / view.bounds.width)
+        let y = Int(point.y * CGFloat(rep.pixelsHigh) / view.bounds.height)
+        guard (0..<rep.pixelsWide).contains(x), (0..<rep.pixelsHigh).contains(y) else { return nil }
+        return rep.colorAt(x: x, y: y)
+    }
+
     @Test func arrivalRipplesSpreadTwiceAndSettleWithoutLooping() {
         typealias Motion = CaptionStack.BubbleArrival
         #expect(Motion.sample(age: nil, flow: .upward).rings.isEmpty)
@@ -67,11 +111,20 @@ struct CaptionStackTests {
         let sy = CGFloat(image.pixelsHigh) / view.bounds.height
         let sx = CGFloat(image.pixelsWide) / view.bounds.width
         let scan = 0..<Int((moving.minX - 0.75) * sx)
-        #expect(scan.contains { (image.colorAt(x: $0, y: Int(moving.midY * sy))?.alphaComponent ?? 0) > 0.1 })
+        #expect(scan.contains { x in
+            guard let ink = image.colorAt(x: x, y: Int(moving.midY * sy))?.usingColorSpace(.sRGB) else { return false }
+            // Check blue ripple ink, not the black shadow in the same margin.
+            return ink.alphaComponent > 0.1 && ink.blueComponent > ink.redComponent + 0.25
+        })
         let settled = view.update(items: feed.visible, screen: screen, options: options, rippleTime: 13)
         #expect(settled == early)
+        let settledImage = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: settledImage)
         let regular = view.update(items: feed.visible, screen: screen, options: options)
-        #expect(settled.insetBy(dx: 12, dy: 12) == regular)
+        #expect(settled == regular)
+        let regularImage = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: regularImage)
+        #expect(settledImage.tiffRepresentation == regularImage.tiffRepresentation)
     }
 
     @MainActor @Test func fadingRowsKeepSlotsUntilFullyTransparent() throws {

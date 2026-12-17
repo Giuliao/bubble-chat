@@ -61,6 +61,9 @@ import ChatCore
     private func cornerRadius(for row: Row) -> CGFloat {
         min(row.frame.height / 2, (cache[row.key]?.typography.font ?? 24) * 0.62)
     }
+    private static let shadowPadding: CGFloat = 18
+    private static let shadowBlur: CGFloat = 7
+    private var shadowOpacity: CGFloat = 0
     private var fill: NSColor = .black
     private var rippleInk: NSColor = .controlAccentColor
     private func color(_ c: BubbleColor) -> NSColor { NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: c.alpha) }
@@ -174,9 +177,14 @@ import ChatCore
         let world = BubbleLayout.frames(sizes: sizes, screen: screen, anchor: o.anchor, flow: o.flow)
         let contentBox = world.reduce(CGRect.null) { $0.union($1) }
         guard !contentBox.isNull else { rows = []; needsDisplay = true; return .zero }
-        // Reserve the halo margin throughout the visible lifetime so ending the effect
-        // never moves the panel, text anchors, or frosted-glass backing.
-        let padding = rippleTime == nil ? 0 : BubbleArrival.padding
+        // Reserve room outside the plates without moving their screen anchors or glass.
+        // A fully transparent plate without glass should remain text-only.
+        let bezel = o.bezelColor
+        let luminance = 0.2126 * bezel.red + 0.7152 * bezel.green + 0.0722 * bezel.blue
+        let strength = luminance > 0.5 ? 0.28 : 0.38
+        shadowOpacity = strength * (o.bubbleFrostedGlass ? 1 : min(1, bezel.alpha * 2))
+        let padding = max(shadowOpacity > 0 ? Self.shadowPadding : 0,
+                          rippleTime == nil ? 0 : BubbleArrival.padding)
         let box = contentBox.insetBy(dx: -padding, dy: -padding)
         rows = items.indices.map { i in
             let r = world[i]
@@ -219,9 +227,38 @@ import ChatCore
         }
     }
 
+    private func drawShadows(in context: CGContext, dirtyRect: CGRect) {
+        guard shadowOpacity > 0 else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        // Keep the silhouette out of translucent plates and glass, including adjacent rows.
+        let outsidePlates = CGMutablePath()
+        outsidePlates.addRect(bounds)
+        for row in rows {
+            let radius = cornerRadius(for: row)
+            outsidePlates.addRoundedRect(in: row.frame, cornerWidth: radius, cornerHeight: radius)
+        }
+        context.addPath(outsidePlates)
+        context.clip(using: .evenOdd)
+        for row in rows where row.alpha > 0 {
+            let extent = row.frame.insetBy(dx: -Self.shadowPadding, dy: -Self.shadowPadding)
+            guard extent.intersects(dirtyRect) else { continue }
+            let radius = cornerRadius(for: row)
+            context.saveGState()
+            context.setAlpha(row.alpha)
+            context.setFillColor(CGColor(gray: 0, alpha: 1))
+            context.setShadow(offset: CGSize(width: 0, height: -3), blur: Self.shadowBlur,
+                              color: CGColor(gray: 0, alpha: shadowOpacity))
+            context.addPath(CGPath(roundedRect: row.frame, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            context.fillPath()
+            context.restoreGState()
+        }
+    }
+
     public override func draw(_ dirtyRect: NSRect) {
         NSColor.clear.setFill(); dirtyRect.fill(using: .copy)
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        drawShadows(in: ctx, dirtyRect: dirtyRect)
         // Draw the ripples below every plate, so they never wash over adjacent text.
         for row in rows where !row.arrival.rings.isEmpty && row.frame.insetBy(dx: -BubbleArrival.padding, dy: -BubbleArrival.padding).intersects(dirtyRect) {
             ctx.saveGState()

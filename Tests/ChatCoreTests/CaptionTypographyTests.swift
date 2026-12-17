@@ -31,13 +31,15 @@ struct CaptionTypographyTests {
         #expect(taller.height > wider.height)
         o.maxTextWidth = 160
         let wrapped = stack.update(items: f.visible, screen: screen, options: o)
-        #expect(wrapped.width == 186 && wrapped.height > taller.height)
+        #expect(stack.rowFrames.first?.width == 186 && wrapped.height > taller.height)
         #expect(wrapped.maxY == original.maxY)
 
         let small = CGRect(x: 0, y: 0, width: 220, height: 700)
         o.maxTextWidth = 960
         let clamped = stack.update(items: f.visible, screen: small, options: o)
-        #expect(clamped.width <= small.width - 40 && small.contains(clamped))
+        let plate = stack.rowFrames.first
+        #expect((plate?.width ?? .infinity) <= small.width - 40)
+        #expect(small.contains(clamped))
     }
 
     @MainActor @Test func widthIsAMaximumNotAFixedFrame() {
