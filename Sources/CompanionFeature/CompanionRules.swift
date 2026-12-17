@@ -103,15 +103,36 @@ public struct CompanionBudget {
     /// Reading the budget also rolls it over, so a file loaded just before midnight cannot keep
     /// the next morning closed.
     private func current(_ date: Date = Date()) -> Int { day == Self.day(date) ? spent : 0 }
-    public func allows(_ options: CompanionOptions, at date: Date = Date()) -> Bool {
-        current(date) < options.normalized.dailyLimit
-    }
-    /// 1 while the day is fresh, tapering but never collapsing to zero before the last slot.
-    public func allowance(_ options: CompanionOptions, at date: Date = Date()) -> Double {
+    /// How many requests the clock has released by `date`: one at midnight, then one more for
+    /// every `24 / limit` hours. Spreading the ceiling across the day keeps a busy morning from
+    /// spending the afternoon's share before lunch.
+    public func released(_ options: CompanionOptions, at date: Date = Date()) -> Int {
         let limit = options.normalized.dailyLimit
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: date)
+        let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400)
+        let fraction = min(1, max(0, date.timeIntervalSince(start) / max(1, end.timeIntervalSince(start))))
+        return min(limit, max(1, Int((Double(limit) * fraction).rounded(.up))))
+    }
+    public enum Limit: Equatable { case allowed, paced, spent }
+    /// `.paced` means today's ceiling is not spent yet, but the clock has not released the next
+    /// slot; `.spent` means the whole day's allowance is gone.
+    public func limit(_ options: CompanionOptions, at date: Date = Date()) -> Limit {
+        let total = options.normalized.dailyLimit
         let used = current(date)
-        guard used < limit else { return 0 }
-        return max(0.35, Double(limit - used) / Double(limit))
+        guard used < total else { return .spent }
+        return used < released(options, at: date) ? .allowed : .paced
+    }
+    public func allows(_ options: CompanionOptions, at date: Date = Date()) -> Bool {
+        limit(options, at: date) == .allowed
+    }
+    /// 1 while the released quota is fresh, tapering as it is spent, so the next app switch
+    /// does not immediately take the only slot the clock has released.
+    public func allowance(_ options: CompanionOptions, at date: Date = Date()) -> Double {
+        let available = released(options, at: date)
+        let used = current(date)
+        guard used < available else { return 0 }
+        return max(0.35, Double(available - used) / Double(available))
     }
     public mutating func record(at date: Date) {
         let today = Self.day(date)

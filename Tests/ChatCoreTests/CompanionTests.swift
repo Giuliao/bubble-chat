@@ -41,6 +41,33 @@ struct CompanionTests {
         options.dailyLimit = 0
         #expect(options.normalized.dailyLimit == 2)
     }
+    @Test func dailyBudgetReleasesQuotaWithTheClock() throws {
+        var options = CompanionOptions(); options.dailyLimit = 12
+        let calendar = Calendar.current
+        func at(_ hour: Int, _ minute: Int = 0) throws -> Date {
+            try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: hour, minute: minute)))
+        }
+        var budget = CompanionBudget()
+        let early = try at(0, 30)
+        #expect(budget.released(options, at: early) == 1)
+        #expect(budget.allows(options, at: early))
+        budget.record(at: early)
+        // The first slot is spent and the clock has not released the next one, so a busy morning
+        // cannot take the afternoon's share with it.
+        #expect(budget.limit(options, at: early) == .paced)
+        #expect(!budget.allows(options, at: early))
+        #expect(budget.allowance(options, at: early) == 0)
+        let afternoon = try at(13)
+        #expect(budget.released(options, at: afternoon) == 7)
+        #expect(budget.allows(options, at: afternoon))
+        #expect(budget.allowance(options, at: afternoon) == 6.0 / 7.0)
+        let late = try at(23, 59)
+        #expect(budget.released(options, at: late) == 12)
+        for _ in 1..<12 { budget.record(at: late) }
+        #expect(budget.limit(options, at: late) == .spent)
+        #expect(!budget.allows(options, at: late))
+        #expect(budget.allowance(options, at: late) == 0)
+    }
     @Test func keepsQuietBetweenComments() {
         var options = CompanionOptions(); options.enabled = true; options.quietMinutes = 5
         var gate = CompanionGate(); gate.record(at: 100)

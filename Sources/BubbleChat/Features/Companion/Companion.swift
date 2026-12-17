@@ -165,7 +165,11 @@ import ChatCore
             log.note("\(source) id=\(attempt) context_updated stage=\(advisor.isBusy ? "agent" : "wait_or_context")")
             return
         }
-        guard budget.allows(options) else { log.note("\(source) ignored=budget_spent"); return }
+        switch budget.limit(options) {
+        case .spent: log.note("\(source) ignored=budget_spent"); return
+        case .paced: log.note("\(source) ignored=budget_paced"); return
+        case .allowed: break
+        }
         let delay: TimeInterval
         switch gate.decision(now: now, options: options, roll: .random(in: 0..<1), jitter: .random(in: 0...1),
                              allowance: budget.allowance(options)) {
@@ -355,7 +359,7 @@ struct CompanionSettings: View {
                        in: 2...24, step: 1).accessibilityLabel("每天最多请求次数")
                 Text("\(companion.options.dailyLimit) 次").monospacedDigit().frame(width: 52)
             }
-            Text("抽中后随机等 12–30 秒，继续把常规应用切换串进同一段上下文，不重新抽签。开始手动聊天、休眠或进入密码管理类应用时取消；点菜单栏或打开本应用面板不算离开。随机性是每次切换的抽中概率，切换越频繁抽中越多；「每天最多」是实际发给模型的硬上限，用完当天就不再请求。")
+            Text("抽中后随机等 12–30 秒，继续把常规应用切换串进同一段上下文，不重新抽签。开始手动聊天、休眠或进入密码管理类应用时取消；点菜单栏或打开本应用面板不算离开。随机性是每次切换的抽中概率，切换越频繁抽中越多；「每天最多」是实际发给模型的硬上限，按一天的时间进度逐步释放，用完当天就不再请求。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Toggle("允许当前 Agent 主动发起闲聊", isOn: $companion.options.usePi)
             Text("用行为线索找一个能接着聊的话题，而不是点评操作。线索不足就安静，关闭后不会用本地固定话术代替。新推送入当前会话后可以直接语音接话；旧消息仍可在「主动消息」里选中引用。")
