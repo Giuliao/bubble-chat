@@ -50,6 +50,7 @@ import AppKit
     private static let rowHeight: CGFloat = 25
     private static let separatorHeight: CGFloat = 9
     private static let outerPadding: CGFloat = 6
+    private static let cornerRadius: CGFloat = 12
     private let menu: NSMenu
     private let trace: (String) -> Void
     private var tracking: NSStatusItemExpandedInterfaceSession?
@@ -208,8 +209,10 @@ import AppKit
     func makeContent(size: CGSize) -> NSView {
         let background = NSVisualEffectView(frame: CGRect(origin: .zero, size: size))
         background.material = .menu; background.blendingMode = .behindWindow; background.state = .active
+        // Behind-window material is composited by AppKit; layer clipping alone can leave square corners.
+        background.maskImage = FrostedBackdrop.roundedMask(radius: Self.cornerRadius)
         background.wantsLayer = true
-        background.layer?.cornerRadius = 12; background.layer?.masksToBounds = true
+        background.layer?.cornerRadius = Self.cornerRadius; background.layer?.masksToBounds = true
         buttons.removeAll(keepingCapacity: true)
         var y = size.height - Self.outerPadding
         for (index, item) in Self.visibleItems(in: menu) {

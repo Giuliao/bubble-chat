@@ -25,6 +25,28 @@ struct NativeMenuTrackingTests {
             #expect(item.menu == nil)
         }
     }
+    @MainActor @Test func expandedMenuMasksTheNativeMaterialWithTransparentCorners() throws {
+        guard #available(macOS 27.0, *) else { return }
+        _ = NSApplication.shared
+        let view = ExpandedStatusMenu(menu: NSMenu()).makeContent(size: CGSize(width: 184, height: 156))
+        let material = try #require(view as? NSVisualEffectView)
+        #expect(material.material == .menu && material.blendingMode == .behindWindow)
+        let mask = try #require(material.maskImage)
+        let cap = try #require(material.layer?.cornerRadius)
+        #expect(cap > 0)
+        let insets = mask.capInsets
+        #expect([insets.top, insets.left, insets.bottom, insets.right].allSatisfy { $0 == cap })
+        #expect(mask.resizingMode == .stretch)
+        let data = try #require(mask.tiffRepresentation)
+        let bitmap = try #require(NSBitmapImageRep(data: data))
+        for x in [0, bitmap.pixelsWide - 1] {
+            for y in [0, bitmap.pixelsHigh - 1] {
+                #expect(bitmap.colorAt(x: x, y: y)?.alphaComponent == 0)
+            }
+        }
+        #expect(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?.alphaComponent == 1)
+    }
+
     @MainActor @Test func expandedRowsStayFlatUntilSelectedAndKeepMenuGrouping() throws {
         guard #available(macOS 27.0, *) else { return }
         _ = NSApplication.shared
