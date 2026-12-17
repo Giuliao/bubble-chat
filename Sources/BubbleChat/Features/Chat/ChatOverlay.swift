@@ -125,9 +125,17 @@ final class Composer: ObservableObject {
         requestFocus()
     }
 
-    func addImageData(_ data: Data, suggestedName: String? = nil) {
+    @MainActor func addImageData(_ data: Data, suggestedName: String? = nil) {
         guard let root else { return }
-        guard let png = Self.pngData(from: data) else {
+        guard attachments.count < maxAttachmentCount else {
+            attachmentError = "最多附加 \(maxAttachmentCount) 个文件或图片。"
+            return
+        }
+        guard data.count <= AttachmentStore.maxBytes else {
+            attachmentError = "图片超过 50 MB，未添加。"
+            return
+        }
+        guard let png = ImageClipboard.pngData(from: data) else {
             attachmentError = "无法识别这张图片，未添加。"
             return
         }
@@ -142,14 +150,6 @@ final class Composer: ObservableObject {
         } catch {
             attachmentError = error.localizedDescription
         }
-    }
-
-    static func pngData(from data: Data) -> Data? {
-        if let bitmap = NSBitmapImageRep(data: data),
-           let png = bitmap.representation(using: .png, properties: [:]) { return png }
-        guard let image = NSImage(data: data), let tiff = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiff) else { return nil }
-        return bitmap.representation(using: .png, properties: [:])
     }
 
     func beginMention(at location: Int) {
@@ -476,7 +476,8 @@ struct ChatOverlay: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 if !composer.attachments.isEmpty {
-                    ComposerAttachmentStrip(attachments: composer.attachments) { composer.removeAttachment($0) }
+                    ComposerAttachmentStrip(attachments: composer.attachments, remove: composer.removeAttachment,
+                                            copyFailed: { composer.attachmentError = "无法复制这张图片，请检查文件是否仍在原位置且可读取。" })
                         .padding(.horizontal, 10).padding(.top, 8)
                 }
                 HStack(alignment: .bottom, spacing: 6) {
@@ -624,7 +625,7 @@ struct ChatOverlay: View {
 
     private func send() {
         let message = ChatAttachments.compose(text: composer.text, attachments: composer.attachments)
-        guard canSend, chat.send(message, replyingTo: composer.replyingTo) else { return }
+        guard chat.send(message, replyingTo: composer.replyingTo) else { return }
         composer.clearAfterSend()
     }
 

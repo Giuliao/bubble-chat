@@ -53,6 +53,11 @@ public class ChatAdapterState: ObservableObject {
     @Published public internal(set) var approval: AgentApproval?
     public let liveOutput = PassthroughSubject<(id: UUID, text: String, final: Bool), Never>()
     public let desktopStatus = PassthroughSubject<String, Never>()
+    public let sendFailure = PassthroughSubject<String, Never>()
+
+    func reportFailedTurn(_ reason: String?) {
+        sendFailure.send((AgentFailureReason.classify(reason) ?? .unknown).summary)
+    }
     public let completedReply = PassthroughSubject<ChatLine, Never>()
     public let submittedPrompt = PassthroughSubject<UUID?, Never>()
     public init() {}

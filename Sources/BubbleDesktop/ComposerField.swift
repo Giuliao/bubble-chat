@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import ChatCore
+import UniformTypeIdentifiers
 
 /// A multi-line AppKit composer with live Markdown highlighting, Shift+Enter
 /// newlines, and drag/paste hand-off for files and images.
@@ -335,29 +336,49 @@ import ChatCore
             super.keyDown(with: event)
         }
 
+        override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+            if item.action == #selector(paste(_:)), isEditable, Self.hasDraggableContent(.general) { return true }
+            return super.validateUserInterfaceItem(item)
+        }
+
         override func paste(_ sender: Any?) {
             let pasteboard = NSPasteboard.general
-            let urls = Self.fileURLs(from: pasteboard)
-            if !urls.isEmpty { addFiles?(urls); return }
-            if pasteboard.string(forType: .string) == nil, let data = Self.imageData(from: pasteboard) {
-                addImageData?(data); return
-            }
-            if pasteboard.string(forType: .string) != nil { pasteAsPlainText(sender) }
+            if pasteAttachment(from: pasteboard) { return }
+            if pasteboard.availableType(from: [.string]) != nil { pasteAsPlainText(sender) }
             else { super.paste(sender) }
+        }
+
+        @discardableResult func pasteAttachment(from pasteboard: NSPasteboard) -> Bool {
+            guard isEditable else { return false }
+            let urls = Self.fileURLs(from: pasteboard)
+            if !urls.isEmpty, let addFiles { addFiles(urls); return true }
+            // Browser and screenshot apps may include alt text or the source URL as well.
+            if let addImageData, let data = Self.imageData(from: pasteboard) { addImageData(data); return true }
+            return false
         }
 
         static func fileURLs(from pasteboard: NSPasteboard) -> [URL] {
             (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
         }
 
+        private static let preferredImageTypes: [NSPasteboard.PasteboardType] = [.png, .tiff]
+
+        private static func imageTypes(from pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
+            let available = pasteboard.types ?? []
+            return preferredImageTypes.filter { available.contains($0) } + available.filter { type in
+                !preferredImageTypes.contains(type) && UTType(type.rawValue)?.conforms(to: .image) == true
+            }
+        }
+
         static func imageData(from pasteboard: NSPasteboard) -> Data? {
-            if let png = pasteboard.data(forType: .png) { return png }
-            if let tiff = pasteboard.data(forType: .tiff) { return tiff }
+            for type in imageTypes(from: pasteboard) {
+                if let data = pasteboard.data(forType: type), !data.isEmpty { return data }
+            }
             return nil
         }
 
         static func hasDraggableContent(_ pasteboard: NSPasteboard) -> Bool {
-            pasteboard.availableType(from: [.fileURL]) != nil || pasteboard.availableType(from: [.png, .tiff]) != nil
+            pasteboard.availableType(from: [.fileURL]) != nil || !imageTypes(from: pasteboard).isEmpty
         }
 
         override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

@@ -3,8 +3,15 @@ import Combine
 
 public struct ActivityMessage: Identifiable, Codable, Equatable {
     public enum Source: String, Codable {
-        case conversation, monitor, rss
-        public var label: String { switch self { case .conversation: return "主动消息"; case .monitor: return "提醒"; case .rss: return "RSS" } }
+        case conversation, monitor, rss, sendFailure
+        public var label: String {
+            switch self {
+            case .conversation: return "主动消息"
+            case .monitor: return "提醒"
+            case .rss: return "RSS"
+            case .sendFailure: return "发送失败"
+            }
+        }
     }
     public let id: UUID
     public let date: Date

@@ -57,10 +57,10 @@ struct IntegrationTests {
         chat.send("cancel-demo"); try await wait("可中断的回复", session: chat) { chat.lines.last?.text == "气泡" }; chat.abort()
         try await wait("取消", session: chat) { chat.phase == .ready }; #expect(chat.notice == "已停止生成。")
         chat.newSession(); try await wait("新会话", session: chat) { chat.phase == .ready }; #expect(chat.lines.isEmpty)
-        var statuses: [String] = []; let statusSub = chat.desktopStatus.sink { statuses.append($0) }; defer { statusSub.cancel() }
+        var statuses: [String] = []; let statusSub = chat.sendFailure.sink { statuses.append($0) }; defer { statusSub.cancel() }
         chat.send("503-demo")
         try await wait("503 最终状态") { chat.phase == .ready }
-        #expect(chat.notice?.contains("503") == true); #expect(statuses.contains { $0.contains("503") }); #expect(!chat.lines.contains { $0.role == "assistant" })
+        #expect(chat.notice?.contains("503") == true); #expect(statuses.count == 1 && statuses[0].contains("模型服务暂不可用")); #expect(!chat.lines.contains { $0.role == "assistant" })
         chat.send("recover"); try await wait("服务恢复", session: chat) { chat.phase == .ready }; #expect(chat.lines.last?.text == "气泡就绪"); #expect(chat.notice == nil)
         let files = try file.subpathsOfDirectory(atPath: root.appendingPathComponent("sessions").path); #expect(files.contains { $0.hasSuffix(".jsonl") })
         for name in ["models.json", "auth.json"] { #expect(!file.fileExists(atPath: root.appendingPathComponent(name).path)) }

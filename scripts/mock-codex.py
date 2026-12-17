@@ -57,7 +57,14 @@ for line in sys.stdin:
         sequence += 1
         turn = f'turn-{sequence}'
         text = params['input'][0]['text']
+        if text == 'fixture-rejected':
+            emit({'id': ident, 'error': {'code': -32000, 'data': {'status': 401}, 'message': 'fixture-sensitive-value'}})
+            continue
         emit({'id': ident, 'result': {'turn': {'id': turn}}})
+        if text == 'fixture-rate-limited':
+            event('turn/completed', turn={'id': turn, 'status': 'failed', 'items': [],
+                                         'error': {'message': 'fixture-sensitive-value', 'data': {'statusCode': '429'}}})
+            continue
         event('item/agentMessage/delta', turnId='wrong-turn', itemId='stale', delta='不得展示')
         event('item/agentMessage/delta', turnId=turn, itemId='reply', delta='准备')
         if text == 'cancel-demo': continue

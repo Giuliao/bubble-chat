@@ -200,7 +200,9 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
     }
     private func fail(_ reason: String) {
         guard !retiring else { return }
+        let failedTurn = phase == .generating || deferred != nil
         retiring = true; approvals.reset(); approval = nil; fileChanges.removeAll()
+        if failedTurn { reportFailedTurn(reason) }
         notice = reason; streamingReplyID = nil; phase = .offline; managingDelivery = false
         let callbacks = Array(pending.values); pending.removeAll()
         let queued = deliveries; deliveries.removeAll(); deferred = nil
@@ -239,7 +241,7 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
         }
         guard let id = message["id"] as? String, let callback = pending.removeValue(forKey: id) else { return }
         if let error = message["error"] as? Object {
-            callback(.failure(ChatFailure(Self.failureText(error["message"] as? String))))
+            callback(.failure(ChatFailure(Self.failureText(error))))
         } else if let reply = message["result"] as? Object { callback(.success(reply)) }
         else { callback(.failure(ChatFailure("Codex 返回了无效的响应。"))) }
     }
@@ -292,15 +294,8 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
         approval = approvals.current
     }
 
-    private static func failureText(_ raw: String?) -> String {
-        let text = (raw ?? "").lowercased()
-        if text.contains("context") && (text.contains("limit") || text.contains("window") || text.contains("length")) {
-            return "目标模型的上下文不足；本地历史仍完整，未自动截断重发。"
-        }
-        if text.contains("401") || text.contains("login") || text.contains("api key") || text.contains("auth") {
-            return "Codex 认证失败，请检查 CLI 登录状态或模型配置。"
-        }
-        return "Codex 未能完成该操作，请检查 CLI 配置或重连。"
+    private static func failureText(_ error: Object?) -> String {
+        (AgentFailureReason.classifyRPC(error) ?? .unknown).summary
     }
     private func event(_ method: String, _ params: Object) {
         guard let thread, params["threadId"] as? String == thread,
@@ -338,13 +333,19 @@ final class CodexChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
                 if let id = item["id"] as? String, let text = item["text"] as? String { update(id, text) }
             }
             if let id = streamingReplyID, let line = lines.last, line.id == id {
-                liveOutput.send((id, line.text, true)); if !line.text.isEmpty { completedReply.send(line) }
+                liveOutput.send((id, line.text, true))
+                if status == "completed", !stopping, !line.text.isEmpty { completedReply.send(line) }
             }
             approvals.reset(); approval = nil; fileChanges.removeAll()
             streamingReplyID = nil; self.turn = nil
             if status == "interrupted" || stopping { notice = "已停止生成。" }
-            else if status != "completed" { notice = Self.failureText((reply["error"] as? Object)?["message"] as? String) }
-            else if items.values.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { notice = "Codex 没有返回可显示的文字。" }
+            else if status != "completed" {
+                let cause = Self.failureText(reply["error"] as? Object)
+                notice = cause; reportFailedTurn(cause)
+            } else if items.values.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                let cause = AgentFailureReason.noReply.summary
+                notice = cause; reportFailedTurn(cause)
+            }
             if !deliveries.isEmpty { managingDelivery = true }
             phase = .ready
             if managingDelivery { managingDelivery = false }

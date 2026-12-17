@@ -92,6 +92,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.composer.browsingFromGuide = false; self.composer.guideHover = nil
             self.unread.replied(in: name, to: id)
         }.store(in: &unreadObservers)
+        session.sendFailure.sink { [weak self] text in
+            guard let self, !self.quitting else { return }
+            let id = UUID()
+            self.bubbles.showMonitorAlert(text, trace: id.uuidString)
+            self.recordActivity(text, source: .sendFailure, at: Date(), id: id, sessionName: nil)
+        }.store(in: &unreadObservers)
         session.removedSession.sink { [weak self] in self?.unread.removedSession($0) }.store(in: &unreadObservers)
         session.$phase.combineLatest(session.$managingDelivery).receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.locateUnread()

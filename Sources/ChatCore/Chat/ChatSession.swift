@@ -295,6 +295,10 @@ public final class ChatSession: ChatAdapterState {
         state.$approval.sink { [weak self] in self?.approval = $0 }.store(in: &links)
         state.liveOutput.sink { [weak self] in self?.liveOutput.send($0) }.store(in: &links)
         state.desktopStatus.sink { [weak self] in self?.desktopStatus.send($0) }.store(in: &links)
+        state.sendFailure.sink { [weak self] reason in
+            guard let self, !self.ending, self.candidate == nil else { return }
+            self.sendFailure.send("\(self.agentName) 回复未完成：\(reason) 未自动重发。")
+        }.store(in: &links)
         state.completedReply.sink { [weak self, weak state] line in
             if let state { self?.persist(state.lines) }
             self?.completedReply.send(line)
@@ -309,8 +313,25 @@ public final class ChatSession: ChatAdapterState {
     }
 
     @discardableResult public func send(_ input: String, replyingTo message: ActivityMessage? = nil) -> Bool {
-        guard phase == .ready, candidate == nil, persistenceFailure == nil, canUseConnectedRoute else { return false }
-        return active?.send(input, replyingTo: message) ?? false
+        guard !ending, !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        let reason: String
+        if persistenceFailure != nil { reason = "无法保存本地聊天记录，发送已暂停。" }
+        else if phase == .connecting || candidate != nil { reason = "正在连接或同步会话，等连接就绪后再试。" }
+        else if phase == .generating || phase == .stopping { reason = "上一轮还未结束，请稍后再试。" }
+        else if phase != .ready {
+            if let cause = AgentFailureReason.classify(notice), cause != .unknown, cause != .disconnected {
+                reason = cause.summary
+            } else {
+                reason = "聊天后端未连接，请先重连。"
+            }
+        }
+        else if !canUseConnectedRoute { reason = "连接设置已变更，请重新连接。" }
+        else {
+            guard active?.send(input, replyingTo: message) != true else { return true }
+            reason = AgentFailureReason.classify(active?.state.notice)?.summary ?? "后端暂未接受这条消息，请重连或稍后再试。"
+        }
+        sendFailure.send("消息未发送：\(reason) 未自动重发。")
+        return false
     }
     public func abort() { if candidate == nil { active?.abort() } }
     public func recordDelivery(_ text: String, source: ActivityMessage.Source, id: UUID, at date: Date = Date(), completion: @escaping (Bool) -> Void) {

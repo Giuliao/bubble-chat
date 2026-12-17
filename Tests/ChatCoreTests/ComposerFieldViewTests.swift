@@ -28,6 +28,48 @@ struct ComposerFieldViewTests {
         window.sendEvent(event)
     }
 
+    @Test func pastePrefersImageOverTextButLeavesPlainLinksToTheEditor() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let image = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYzQAAAAASUVORK5CYII="))
+        let view = ComposerField.makeTextView(text: "已有草稿")
+        var received: [Data] = []
+        view.addImageData = { received.append($0) }
+        let item = NSPasteboardItem()
+        let link = "https://example.invalid/image"
+        #expect(item.setString(link, forType: .string))
+        #expect(item.setData(image, forType: .png))
+        #expect(pasteboard.writeObjects([item]))
+        #expect(view.pasteAttachment(from: pasteboard))
+        #expect(received == [image])
+        #expect(view.string == "已有草稿")
+        pasteboard.clearContents()
+        #expect(pasteboard.setString(link, forType: .string))
+        #expect(!view.pasteAttachment(from: pasteboard))
+        #expect(received.count == 1)
+    }
+
+    @Test func copiedImageRoundTripsThroughAPrivatePasteboard() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 3,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        bitmap.setColor(.red, atX: 0, y: 0)
+        let jpeg = try #require(bitmap.representation(using: .jpeg, properties: [:]))
+        let item = NSPasteboardItem()
+        #expect(item.setData(jpeg, forType: .init("public.jpeg")))
+        #expect(pasteboard.writeObjects([item]))
+        let read = try #require(ComposerField.ComposerTextView.imageData(from: pasteboard))
+        let readImage = try #require(NSBitmapImageRep(data: read))
+        #expect(readImage.pixelsWide == 2 && readImage.pixelsHigh == 3)
+        #expect(ImageClipboard.writeImage(read, to: pasteboard))
+        let png = try #require(pasteboard.data(forType: .png))
+        let decoded = try #require(NSBitmapImageRep(data: png))
+        #expect(decoded.pixelsWide == 2 && decoded.pixelsHigh == 3)
+        #expect(!ImageClipboard.writeImage(Data(), to: pasteboard))
+        #expect(pasteboard.data(forType: .png) == png)
+    }
+
     @Test func hostedComposerGrowsAndReportsMentionTyping() throws {
         _ = NSApplication.shared
         var text = ""

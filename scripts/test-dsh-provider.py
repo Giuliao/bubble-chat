@@ -61,6 +61,13 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         tool_id = 'toolu_fixture_allow' if last == 'fixture-approval-allow' else 'toolu_fixture_deny'
         tool_result = any(block.get('tool_use_id') == tool_id for block in blocks)
         approval = last in ('fixture-approval', 'fixture-approval-allow') and not tool_result
+        if last == 'fixture-out-of-quota':
+            self.send_response(402)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(json.dumps({'type': 'error', 'error': {
+                'type': 'billing_error', 'message': 'fixture-private-provider-details'}}).encode())
+            return
         if last == 'fixture-block':
             time.sleep(4)
         self.send_response(200)

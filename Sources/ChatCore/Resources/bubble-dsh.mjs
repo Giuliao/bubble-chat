@@ -143,7 +143,14 @@ function applyBridge(ctx, config) {
   ctx.on('agent/status', ({ agent, status }) => phase.set(agent.session.id, status));
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/end' && session.header.origin !== 'subagent') {
-      write('bubble/turnEnd', { sessionId: session.id, reason: event.data.reason.kind });
+      const { kind, error } = event.data.reason;
+      const params = { sessionId: session.id, reason: kind };
+      if (kind === 'error' && error) {
+        // Do not forward provider text or request identifiers over the bridge.
+        if (typeof error.code === 'string' && /^[A-Z_]{1,48}$/.test(error.code)) params.failureCode = error.code;
+        if (Number.isInteger(error.status) && error.status >= 400 && error.status <= 599) params.failureStatus = error.status;
+      }
+      write('bubble/turnEnd', params);
     }
   });
   let disposed = false;

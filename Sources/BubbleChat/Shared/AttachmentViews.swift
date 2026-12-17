@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import ChatCore
+import BubbleDesktop
 
 @MainActor
 private final class ThumbnailLoader: ObservableObject {
@@ -42,6 +43,7 @@ struct AttachmentThumbnail: View {
 struct ComposerAttachmentStrip: View {
     let attachments: [ChatAttachment]
     let remove: (ChatAttachment) -> Void
+    let copyFailed: () -> Void
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -68,6 +70,15 @@ struct ComposerAttachmentStrip: View {
                     .padding(.leading, 6).padding(.trailing, 4).padding(.vertical, 3)
                     .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .help(item.abbreviatedPath)
+                    .contextMenu {
+                        if item.kind == .image {
+                            Button("复制图片") {
+                                Task {
+                                    if !(await ImageClipboard.copyImage(at: item.url, to: .general)) { copyFailed() }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

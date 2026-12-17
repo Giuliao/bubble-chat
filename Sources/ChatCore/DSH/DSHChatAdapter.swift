@@ -8,7 +8,7 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
     private var callbacks: [String: (Result<Object, Error>) -> Void] = [:]
     private var exits: [() -> Void] = []
     private var retired = false, loaded = false
-    private var generation: UUID?, terminal: String?, cancellation = false
+    private var generation: UUID?, terminal: String?, terminalFailure: AgentFailureReason?, cancellation = false
     private var output: [String: String] = [:], order: [String] = []
     private let approvals = ApprovalQueue()
     private var tools: [String: (String, String)] = [:]
@@ -161,14 +161,15 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
         guard loaded, phase == .ready, !retired, let session, !text.isEmpty, deferred == nil else { return false }
         if managingDelivery { deferred = (text, message); return true }
         let quote = message.flatMap { $0.source == .conversation ? String($0.text.prefix(120)) : nil }
-        let token = UUID(); generation = token; terminal = nil; cancellation = false; order = []; output = [:]; tools = [:]
+        let token = UUID(); generation = token; terminal = nil; terminalFailure = nil; cancellation = false; order = []; output = [:]; tools = [:]
         notice = nil; progress = "等待 \(provider.chatName)"; reasoningWindow = .init()
         submittedPrompt.send(message?.id)
         lines.append(ChatLine("user", text, quote: quote, sentAt: Date())); phase = .generating
         request("session/prompt", ["sessionId": session, "prompt": [["type": "text", "text": ChatLine.userPrompt(text, quote: quote)]]]) { [weak self] result in
             guard let self, !self.retired, self.generation == token else { return }
             guard let reply = try? result.get(), let reason = reply["stopReason"] as? String else {
-                self.discardReply(); self.fail(result.failureText ?? "DSH 没有确认本轮结果，未自动重发。"); return
+                let cause = self.terminalFailure?.summary ?? result.failureText ?? AgentFailureReason.unknown.summary
+                self.discardReply(); self.fail(cause); return
             }
             self.approvals.reset(deny: true); self.approval = nil
             self.generation = nil
@@ -180,7 +181,8 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
                 self.liveOutput.send((id, line.text, true)); self.completedReply.send(line)
                 if reason == "max_tokens" { self.notice = "DeepSeek 已达到本轮输出上限。" }
             } else {
-                self.discardReply(); self.fail("DeepSeek 未完成本轮回复，已断开且不会自动重发。") ; return
+                let cause = self.terminalFailure ?? (self.terminal == "error" ? .unknown : .noReply)
+                self.discardReply(); self.fail(cause.summary); return
             }
             self.streamingReplyID = nil; self.phase = .ready; self.pump()
         }
@@ -238,7 +240,9 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
     }
     private func fail(_ text: String) {
         guard !retired else { return }
+        let failedTurn = phase == .generating || deferred != nil
         approvals.reset(deny: true); retired = true; approval = nil
+        if failedTurn { reportFailedTurn(text) }
         discardReply(); generation = nil; reasoningWindow = .init(); notice = text; phase = .offline; managingDelivery = false
         let pending = callbacks.values; callbacks.removeAll()
         let queued = deliveries; deliveries.removeAll(); deferred = nil
@@ -295,7 +299,10 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
             case "bubble/traexUnavailable":
                 if provider == .traex { fail("无法在系统 dsh 的 ACP 中加载 TraeX 插件，请检查 dsh、Node.js 和 TraeX 插件版本。") }
             case "bubble/turnEnd":
-                if let session, params["sessionId"] as? String == session, generation != nil { terminal = params["reason"] as? String }
+                if let session, params["sessionId"] as? String == session, generation != nil {
+                    terminal = params["reason"] as? String
+                    terminalFailure = AgentFailureReason.classifyCode(params["failureCode"] as? String, status: params["failureStatus"] as? Int)
+                }
             case "bubble/progress":
                 guard backgroundDirectory == nil, phase == .generating, let session,
                       params["sessionId"] as? String == session else { return }
@@ -312,11 +319,9 @@ final class DSHChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAd
         }
         guard let id = value["id"] as? String, let done = callbacks.removeValue(forKey: id) else { return }
         if let reply = value["result"] as? Object { done(.success(reply)); return }
-        let error = (value["error"] as? Object)?["message"] as? String ?? ""
-        // Upstream errors may contain headers, provider payloads or old prompt content.
-        let auth = error.range(of: "credential|unauthoriz|authentication|401|403", options: [.regularExpression, .caseInsensitive]) != nil
-        let authMessage = provider == .traex ? Self.traexCatalogFailure : "DeepSeek 认证失败。请检查终端 dsh 已保存的 API Key，或在「Agent 连接」使用单独的 Key。"
-        done(.failure(ChatFailure(auth ? authMessage : "DSH 返回错误，未自动重发。")))
+        let reason = AgentFailureReason.classifyRPC(value["error"] as? Object) ?? .unknown
+        let authMessage = provider == .traex ? "TraeX 认证失败，请在 DSH Desktop 检查登录和模型权限后重连。" : "DeepSeek 认证失败，请检查终端 dsh 已保存的 API Key，或在「Agent 连接」设置单独的 Key。"
+        done(.failure(ChatFailure(reason == .authentication ? authMessage : reason.summary)))
     }
     private func update(_ params: Object) {
         guard phase == .generating, let session, params["sessionId"] as? String == session,

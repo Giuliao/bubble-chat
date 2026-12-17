@@ -6,20 +6,13 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
     var state: ChatAdapterState { self }
     private var syncReply: ((Result<[ChatLine], Error>) -> Void)?
     private var syncExpected: [ChatLine] = []
-    private var lastIssue: String?, lastStatus: String?, receivedText = false
-    private func warn(_ reason: String) {
-        notice = reason
-        guard lastStatus != reason else { return }; lastStatus = reason
-        desktopStatus.send("状态：" + reason)
-    }
+    private var lastIssue: String?, receivedText = false
     static func providerIssue(_ raw: String?) -> String {
-        let s = (raw ?? "").lowercased()
-        if s.contains("503") { return "模型服务暂不可用（HTTP 503）" }
-        if s.contains("429") { return "模型请求受限（HTTP 429）" }
-        if s.contains("401") || s.contains("403") || s.contains("api key") { return "模型认证或权限不足，请检查 pi 登录态" }
-        if s.contains("timeout") || s.contains("timed out") { return "模型连接超时" }
-        if s.contains("network") || s.contains("connection") || s.contains("fetch failed") { return "无法连接模型服务" }
-        return "模型请求失败，请检查 pi 模型和服务状态"
+        let reason = AgentFailureReason.classify(raw) ?? .unknown
+        // Keep the common HTTP codes in the in-window diagnostic; desktop notices use the fixed summary.
+        if reason == .unavailable, raw?.range(of: #"\b503\b"#, options: .regularExpression) != nil { return "模型服务暂不可用（HTTP 503）" }
+        if reason == .rateLimit, raw?.range(of: #"\b429\b"#, options: .regularExpression) != nil { return "模型请求受限（HTTP 429）" }
+        return reason.summary
     }
     public let root: URL
     private let environment: [String: String]
@@ -49,6 +42,9 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
                 guard let self, self.generation == key else { return }; self.fail(text)
             }, exit: { [weak self] note in
                 guard let self, self.generation == key else { return }
+                if self.shutdownCallback == nil, self.phase == .generating || self.deferredPrompt != nil {
+                    self.reportFailedTurn(self.lastIssue ?? note)
+                }
                 self.child = nil; self.notice = note; self.resetDeliveryConnection(); self.phase = .offline
                 if let done = self.shutdownCallback { self.shutdownCallback = nil; done() }
             })
@@ -66,6 +62,7 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
         undelivered.forEach { $0.complete(false) }
     }
     private func fail(_ text: String) {
+        if phase == .generating || deferredPrompt != nil { reportFailedTurn(lastIssue ?? text) }
         generation = UUID(); child?.close(); child = nil; resetDeliveryConnection(); phase = .offline; notice = text
         let done = shutdownCallback; shutdownCallback = nil; done?()
     }
@@ -94,7 +91,7 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
     }
     private func sendPrompt(_ line: ChatLine, wire: String, activityID: UUID?) {
         var line = line; line.sentAt = Date()
-        progress = "等待模型"; lastIssue = nil; lastStatus = nil; receivedText = false
+        progress = "等待模型"; lastIssue = nil; receivedText = false
         submittedPrompt.send(activityID)
         lines.append(line); phase = .generating; notice = nil
         command("prompt", fields: ["message": wire])
@@ -231,6 +228,9 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
                 case "get_messages", "get_state": fail(reason)
                 case "switch_session": notice = "未能切换会话。"; command("get_commands")
                 case "abort": notice = reason; phase = .generating
+                case "prompt":
+                    let cause = Self.providerIssue(reason)
+                    notice = cause; reportFailedTurn(cause); resumeMessaging()
                 default: notice = reason; resumeMessaging()
                 }
                 return
@@ -270,24 +270,29 @@ final class PiChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDeliveryAda
             if let activeRow, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 if let sentAt = ChatLine.piDate(timestamp) { lines[activeRow].sentAt = sentAt }
                 lines[activeRow].unreadKey = ChatLine.replyKey(text, timestamp: timestamp) ?? lines[activeRow].id.uuidString
-                completedReply.send(lines[activeRow])
+                if reason != "error", reason != "aborted", phase != .stopping { completedReply.send(lines[activeRow]) }
             }
             activeRow = nil; streamingReplyID = nil; blocks = [:]
-            if reason == "error" { let cause = Self.providerIssue(error); lastIssue = cause; warn(cause) }
+            if reason == "error" { let cause = Self.providerIssue(error); lastIssue = cause; notice = cause }
             if reason == "length" { notice = "已达到模型的回复长度上限。" }
         case let .retry(attempt, maximum, delay, error):
             let cause = lastIssue ?? Self.providerIssue(error); lastIssue = cause; progress = "重试中"
             let count = attempt.map { "第 \($0)" + (maximum.map { "/\($0)" } ?? "") + " 次重试" } ?? "正在重试"
             let when = delay.map { "，约 \(Int(ceil(Double(max(0, $0)) / 1000))) 秒后再试" } ?? ""
-            warn("\(cause) · \(count)\(when)")
+            notice = "\(cause) · \(count)\(when)"
         case let .retryFailed(error):
             lastIssue = lastIssue ?? Self.providerIssue(error)
         case let .extensionUI(fields): extensionUI(fields)
         case let .settled(aborted):
             approvals.reset(); approval = nil
             if aborted || phase == .stopping { notice = "已停止生成。" }
-            else if let cause = lastIssue { warn("\(cause)。本次未完成，请稍后重试或换一个可用模型。") }
-            else if !receivedText && phase == .generating { warn("本次请求已结束，但模型没有返回可显示的文字。") }
+            else if phase == .generating, let cause = lastIssue {
+                notice = "\(cause)。本次未完成，请稍后重试或换一个可用模型。"
+                reportFailedTurn(cause)
+            } else if !receivedText && phase == .generating {
+                let reason = AgentFailureReason.noReply.summary
+                notice = reason; reportFailedTurn(reason)
+            }
             if phase == .generating || phase == .stopping { resumeMessaging() }
         case .ignored: break
         }

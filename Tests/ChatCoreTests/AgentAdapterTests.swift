@@ -37,6 +37,39 @@ import Testing
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: copy.path)
         return copy
     }
+    @Test func outgoingFailuresAreRedactedAndDoNotBecomeChatMessages() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var config = try Configuration.prepare(at: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        config.codexPath = try fixtureCLI(in: root).path
+        try config.saveConnection(at: root)
+        let codex = try #require(AgentRegistry.standard.backends.first { $0.id == "codex" })
+        let chat = ChatSession(root: root, registry: .init(backends: [codex], defaultID: codex.id))
+        defer { chat.close {} }
+        var alerts: [String] = [], replies: [ChatLine] = []
+        let failure = chat.sendFailure.sink { alerts.append($0) }
+        let reply = chat.completedReply.sink { replies.append($0) }
+        defer { failure.cancel(); reply.cancel() }
+        #expect(!chat.send(" "))
+        #expect(alerts.isEmpty)
+        #expect(!chat.send("离线提交"))
+        #expect(alerts.count == 1 && alerts.last?.contains("未连接") == true)
+        #expect(chat.lines.isEmpty)
+        chat.connect(); try await wait { chat.phase == .ready }
+        #expect(chat.send("fixture-rate-limited"))
+        try await wait { chat.phase == .ready && alerts.count == 2 }
+        #expect(alerts.last?.contains("限流") == true)
+        #expect(chat.send("cancel-demo")); try await wait { chat.lines.last?.text == "准备" }
+        chat.abort(); try await wait { chat.phase == .ready }
+        #expect(alerts.count == 2)
+        #expect(chat.send("fixture-rejected"))
+        try await wait { chat.phase == .offline && alerts.count == 3 }
+        #expect(alerts.last?.contains("认证") == true)
+        #expect(alerts.allSatisfy { $0.contains("未自动重发") && !$0.contains("fixture-") })
+        #expect(replies.isEmpty)
+        #expect(chat.lines.allSatisfy { $0.source != .sendFailure && !$0.text.contains("fixture-sensitive-value") })
+    }
+
     @Test func registeringThirdAdapterNeedsNoSessionSpecialCases() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         _ = try Configuration.prepare(at: root)

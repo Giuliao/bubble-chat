@@ -112,7 +112,7 @@ final class MCodeChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
             case .failure(let error): self.finish(error.localizedDescription); return
             case .success(let reply):
                 let reason = reply["stopReason"] as? String
-                if stopped || reason == "cancelled" { self.finish("已停止 MCode 回复；重新连接后可继续当前会话。"); return }
+                if stopped || reason == "cancelled" { self.finish("已停止 MCode 回复；重新连接后可继续当前会话。", cancelled: true); return }
                 guard reason == "end_turn" || reason == "max_tokens", let id = self.streamingReplyID,
                       let line = self.lines.last, line.id == id, !line.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     self.finish("MCode 未返回完整回复，未自动重发。"); return
@@ -158,8 +158,9 @@ final class MCodeChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
         } else { finish(nil) }
     }
 
-    private func finish(_ reason: String?) {
+    private func finish(_ reason: String?, cancelled: Bool = false) {
         guard !closed else { return }
+        if let reason, phase == .generating, !cancelled { reportFailedTurn(reason) }
         approvals.reset(deny: true); approval = nil; closed = true; turn = nil
         pending.removeAll()
         if let id = streamingReplyID { lines.removeAll { $0.id == id }; streamingReplyID = nil; liveOutput.send((id, "", true)) }
@@ -196,9 +197,8 @@ final class MCodeChatAdapter: ChatAdapterState, ChatContextAdapter, ChatDelivery
         }
         guard let id = message["id"] as? String, let done = pending.removeValue(forKey: id) else { return }
         if let reply = message["result"] as? Object { done(.success(reply)); return }
-        let text = (message["error"] as? Object)?["message"] as? String ?? ""
-        let auth = text.range(of: "login|authenticat|unauthoriz|401|403", options: [.regularExpression, .caseInsensitive]) != nil
-        done(.failure(ChatFailure(auth ? "MCode 未登录或凭据不可用，请在终端运行 mcode login 后重新连接。" : "MCode 返回错误。请检查 CLI 的模型和连接配置；未自动重发。")))
+        let reason = AgentFailureReason.classifyRPC(message["error"] as? Object) ?? .unknown
+        done(.failure(ChatFailure(reason == .authentication ? "MCode 认证失败，请在终端检查 mcode login 后重新连接。" : reason.summary)))
     }
 
     private func update(_ params: Object) {

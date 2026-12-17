@@ -269,6 +269,14 @@ import Testing
         #expect((isolated["tools"] as? [Object] ?? []).isEmpty)
         #expect(!textBlocks(isolated).contains { $0.contains("重启后继续") })
         #expect(chat.lines == previous)
+        var failures: [String] = []
+        let failureObserver = chat.sendFailure.sink { failures.append($0) }
+        defer { failureObserver.cancel() }
+        #expect(chat.send("fixture-out-of-quota"))
+        try await wait("DSH 通知额度不足") { chat.phase == .offline && !failures.isEmpty }
+        #expect(failures.count == 1)
+        #expect(failures.last?.contains("额度或余额不足") == true)
+        #expect(failures.last?.contains("fixture-private-provider-details") == false)
         closed = false; chat.close { closed = true }; try await wait("退出") { closed }
     }
 }
