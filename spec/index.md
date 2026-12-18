@@ -2,6 +2,8 @@
 
 Bubble Chat 是 macOS 原生桌面聊天应用。离开聊天窗口后，新回复仍可显示为桌面气泡。本文档描述当前实现；各页末尾给出代码与验证入口。
 
+[在 GitHub 查看源码](https://github.com/Giuliao/bubble-chat)
+
 ## 聊天体验
 
 - [桌面气泡与外观](./features/bubbles.md)：分段、打字、入场涟漪、主题、透明度与毛玻璃。

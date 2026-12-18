@@ -24,6 +24,20 @@ npm --prefix spec run preview
 
 构建会校验 Markdown 内链。静态文件产出至 `spec/.vitepress/dist/`，预览服务读取这份产物。不要用 `file://` 直接打开生成的页面。
 
+## 站点图标
+
+站点导航栏和浏览器标签页使用同一枚 Bubble Chat 图标，由 macOS App 的原稿生成。如原稿更新，在仓库根目录刷新站点用的 64 × 64 PNG：
+
+```sh
+(
+  set -e
+  iconset=$(mktemp -d)
+  trap 'rm -rf "$iconset"' EXIT
+  swift scripts/render-icon.swift Assets/BubbleArtwork.png "$iconset"
+  cp "$iconset/icon_32x32@2x.png" spec/public/bubble-chat-icon.png
+)
+```
+
 ## GitHub Pages
 
 `main` 上的 `spec/` 或 Pages 工作流有变更时，GitHub Actions 会构建并部署到 [规格站](https://giuliao.github.io/bubble-chat/)；也可在 Actions 手动运行「Publish specs to GitHub Pages」。仓库的 Pages 发布源必须选 **GitHub Actions**。工作流从 Pages 读取站点子路径，只上传 `spec/.vitepress/dist/`。本地构建不会上线。

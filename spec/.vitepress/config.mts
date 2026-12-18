@@ -1,5 +1,9 @@
 import { defineConfig } from 'vitepress'
 
+const appIcon = '/bubble-chat-icon.png'
+const repository = 'https://github.com/Giuliao/bubble-chat'
+const base = process.env.DOCS_BASE || '/'
+
 const features = [
   { text: '桌面气泡与外观', link: '/features/bubbles' },
   { text: '聊天与会话', link: '/features/chat' },
@@ -29,11 +33,14 @@ export default defineConfig({
   lang: 'zh-CN',
   title: 'Bubble Chat',
   description: 'macOS 桌面聊天应用的功能与工程规格',
-  base: process.env.DOCS_BASE || '/',
+  base,
+  head: [['link', { rel: 'icon', type: 'image/png', sizes: '64x64', href: `${base}${appIcon.slice(1)}` }]],
   ignoreDeadLinks: false,
   srcExclude: ['_drafts/**', '**/AGENTS.md'],
   themeConfig: {
+    logo: appIcon,
     nav: [{ text: '规格总览', link: '/' }, { text: '测试与构建', link: '/engineering/testing' }],
+    socialLinks: [{ icon: 'github', link: repository, ariaLabel: 'GitHub 仓库' }],
     sidebar: [
       { text: '聊天体验', items: features },
       { text: '主动功能', items: proactive },
