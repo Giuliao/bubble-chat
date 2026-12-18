@@ -1,0 +1,24 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:bubble-chat}",
+            "name": "Debug BubbleChat",
+            "target": "BubbleChat",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug BubbleChat"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:bubble-chat}",
+            "name": "Release BubbleChat",
+            "target": "BubbleChat",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release BubbleChat"
+        }
+    ]
+}
