@@ -76,7 +76,7 @@ import ChatCore
     public var backdrops: [(frame: CGRect, radius: CGFloat, opacity: Double)] {
         rows.compactMap { row in
             let opacity = row.alpha * (row.reveal?.expansion ?? 1)
-            return opacity > 0 ? (row.plateFrame, cornerRadius(for: row), opacity) : nil
+            return opacity > 0 ? (row.plateFrame, cornerRadius(for: row), Double(opacity)) : nil
         }
     }
     private func cornerRadius(for row: Row) -> CGFloat {
