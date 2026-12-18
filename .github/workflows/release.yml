@@ -1,0 +1,80 @@
+name: Release macOS app
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Package (${{ matrix.arch }})
+    if: github.event.deleted == false
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          # Swift 6.4 / macOS 27 SDK preserves the expanded menu on Apple Silicon.
+          - runner: xcode-27
+            arch: arm64
+          - runner: macos-26-intel
+            arch: x86_64
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Validate tag and package the signed bundle
+        run: |
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' scripts/Info.plist)
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            printf 'Tag %s does not match App version %s in scripts/Info.plist\n' "$GITHUB_REF_NAME" "$version" >&2
+            exit 1
+          fi
+          swift --version
+          sh scripts/build-app.sh
+          app=dist/BubbleChat.app
+          test "$(lipo -archs "$app/Contents/MacOS/BubbleChat")" = "$ARCH"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "dist/BubbleChat-${GITHUB_REF_NAME}-macOS-${ARCH}.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: app-${{ matrix.arch }}
+          path: dist/BubbleChat-*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: app-*
+          merge-multiple: true
+          path: release
+      - name: Create GitHub Release with both packages and checksums
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          arm="BubbleChat-${GITHUB_REF_NAME}-macOS-arm64.zip"
+          intel="BubbleChat-${GITHUB_REF_NAME}-macOS-x86_64.zip"
+          sha256sum "$arm" "$intel" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Bubble Chat $GITHUB_REF_NAME" --generate-notes \
+            --notes 'Apple Silicon 下载 arm64，Intel Mac 下载 x86_64。应用使用临时签名，未经 Apple 公证。' \
+            "$arm" "$intel" SHA256SUMS.txt

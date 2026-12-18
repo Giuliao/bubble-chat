@@ -40,7 +40,7 @@ fi
 if [ -f "$sign_keychain" ] && security find-identity -p codesigning "$sign_keychain" | grep -qF "\"$sign_identity\""; then
   codesign --force --keychain "$sign_keychain" --sign "$sign_identity" "$app"
 else
-  printf '%s\n' "警告：未找到本地签名身份（$sign_identity），退回 ad-hoc 签名——重新构建会让辅助功能/麦克风等 TCC 授权失效。运行 sh scripts/make-signing-identity.sh 创建。" >&2
+  printf '%s\n' "警告：未找到本地签名身份（${sign_identity}），退回 ad-hoc 签名——重新构建会让辅助功能/麦克风等 TCC 授权失效。运行 sh scripts/make-signing-identity.sh 创建。" >&2
   codesign --force --sign - "$app"
 fi
 # In-place rebuilds otherwise leave the bundle directory timestamp unchanged.

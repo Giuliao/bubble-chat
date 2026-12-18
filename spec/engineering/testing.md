@@ -15,6 +15,17 @@ CPU 和内存提醒的投递回归可单跑 `sh scripts/test.sh --filter Monitor
 
 磁盘 AI 流程可单跑 `sh scripts/test.sh --filter DiskWorkflowTests`。用固定容量触发生产协调器，后台模型替身分别回复分析与取舍请求；扫描和清理只在临时主目录中执行。覆盖未确认不删除、改口或全部保留、无效回复、关闭监控后的迟到回调、重试、空清单及阈值边界。无需模型账号或完整 Xcode。
 
+## macOS 版本发布
+
+发布版本和构建号来自 `scripts/Info.plist` 中的 `CFBundleShortVersionString` 和 `CFBundleVersion`。先把迭代代码及版本号提交到 `main`，再为该提交创建并推送同版本的 `vX.Y.Z` 标签。例如版本为 `0.22.3` 时：
+
+```sh
+git tag -a v0.22.3 -m 'Bubble Chat v0.22.3'
+git push origin v0.22.3
+```
+
+「Release macOS app」会拒绝与 App 版本不一致的标签；两个架构都构建并通过签名验证后，才发布到 GitHub Releases。下载项包含 Apple Silicon（`arm64`）、Intel（`x86_64`）两个 ZIP 和 `SHA256SUMS.txt`。发布构建使用临时签名，没有 Developer ID 签名或 Apple 公证，首次打开可能被 macOS 拦截。Apple Silicon 使用支持 macOS 27 扩展状态菜单的 SDK；Intel 使用原生状态菜单。
+
 ## 原生界面端到端测试
 
 需要完整 Xcode、可交互的 macOS 桌面，以及 XcodeGen。Xcode 仅用于这一层，不影响 SwiftPM 的应用构建和默认回归。
