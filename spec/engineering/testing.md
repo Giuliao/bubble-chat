@@ -13,6 +13,8 @@ sh scripts/test.sh --filter CaptionStackTests
 
 CPU 和内存提醒的投递回归可单跑 `sh scripts/test.sh --filter MonitorDeliveryTests`。用固定排行驱动生产监控协调器和后台 Agent，由内存中的模型替身接收请求、控制回调；检查本地提醒先到、建议与原排行对应、失败或停止后不重复投递，以及两种应用名授权互不继承。这一层不需要 Xcode 图形界面或模型账号。
 
+磁盘 AI 流程可单跑 `sh scripts/test.sh --filter DiskWorkflowTests`。用固定容量触发生产协调器，后台模型替身分别回复分析与取舍请求；扫描和清理只在临时主目录中执行。覆盖未确认不删除、改口或全部保留、无效回复、关闭监控后的迟到回调、重试、空清单及阈值边界。无需模型账号或完整 Xcode。
+
 ## 原生界面端到端测试
 
 需要完整 Xcode、可交互的 macOS 桌面，以及 XcodeGen。Xcode 仅用于这一层，不影响 SwiftPM 的应用构建和默认回归。
@@ -25,7 +27,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer sh scripts/test-ui.sh
 
 `UITests.yml` 生成 `BubbleChatUI.xcodeproj` 和 `BubbleChatUI` scheme；运行脚本会在 `.build/ui-tests/` 保存构建缓存与测试结果。也可以生成工程后在 Xcode 选该 scheme 执行测试。
 
-首例走真实「⌘, 打开设置 → 位置与打字 → 预览冒泡」，通过可访问性标识定位控件，等待真实非激活气泡面板上屏。独立的测试 App 使用临时配置和不同的 Bundle ID，不启动 CLI、监控、随口聊、语音或 RSS，不弹首次权限申请。它不验证系统授权、跨 Space 或整桌毛玻璃；需要时另在打包 App 验证。
+首例走真实「⌘, 打开设置 → 位置与打字 → 预览冒泡」，通过可访问性标识定位控件，等待真实非激活气泡面板上屏。独立测试 App 使用临时配置和不同的 Bundle ID，不启动 CLI、随口聊、语音或 RSS，不弹首次权限申请。磁盘用例通过专用启动参数在临时主目录创建一份日志，用模型替身走完「阅读分析 → 自然语言决定 → 生成清单 → 取消或确认」；确认后重新扫描核对文件消失。默认测试 App 不启动监控。它不验证系统授权、跨 Space 或整桌毛玻璃；需要时另在打包 App 验证。
 
 ## 为规格重建气泡动图
 

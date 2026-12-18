@@ -8,6 +8,12 @@ public struct MonitorOptions: Codable, Equatable {
         get { memory ?? MemoryMonitorOptions() }
         set { memory = newValue }
     }
+    // A missing disk section in older monitors.json must not reset other preferences.
+    private var disk: DiskMonitorOptions?
+    public var diskSettings: DiskMonitorOptions {
+        get { disk ?? DiskMonitorOptions() }
+        set { disk = newValue }
+    }
     public var piAdviceEnabled = false
     // Optional so older monitors.json files decode with name sharing off.
     public var shareCPUAppNames: Bool?

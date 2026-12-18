@@ -5,6 +5,7 @@ import ChatCore
 import BubbleDesktop
 import RSSFeature
 import CompanionFeature
+import MonitoringFeature
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
@@ -12,7 +13,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     // The separate test app never opens the user's configuration or starts live services.
     private static func makeTestSession() -> ChatSession {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("BubbleChatUITest-\(UUID().uuidString)", isDirectory: true)
-        do { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]) }
+        do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            if ProcessInfo.processInfo.arguments.contains("--test-disk-review") {
+                let logs = root.appendingPathComponent("Library/Logs", isDirectory: true)
+                try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+                let fixture = logs.appendingPathComponent("sample.log")
+                try Data(repeating: 65, count: 8192).write(to: fixture)
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_600_000_000)], ofItemAtPath: fixture.path)
+            }
+        }
         catch { fatalError("Cannot create a private UI test configuration directory") }
         return ChatSession(root: root, environment: [:], registry: AgentRegistry(backends: [], defaultID: ""))
     }
@@ -49,7 +59,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         },
         trace: { [log] event in log.note(event) }))
     lazy var voice = VoiceInput(chat: session, log: log, prefs: prefs)
-    lazy var monitors = MonitorCoordinator(chat: session, log: log, show: { [weak self] text, trace, localText in
+    private var diskService: DiskCleanupService {
+        #if BUBBLE_UI_TEST_HOST
+        return DiskCleanupService(home: session.root)
+        #else
+        return DiskCleanupService()
+        #endif
+    }
+    lazy var monitors = MonitorCoordinator(chat: session, log: log, diskService: diskService, diskAlert: { [weak self] text in
+        guard let self, !self.quitting else { return }
+        let id = UUID()
+        self.bubbles.showMonitorAlert(text, trace: id.uuidString)
+        self.recordActivity(text, source: .monitor, at: Date(), id: id, sessionName: nil)
+    }, show: { [weak self] text, trace, localText in
         self?.deliver(text, from: .monitor, trace: trace, localText: localText)
     })
     lazy var companion = Companion(chat: session, log: log, show: { [weak self] in self?.deliver($0, from: .conversation, trace: $1) },
@@ -256,7 +278,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }.store(in: &unreadObservers)
         watchUnread()
         // Do not activate or order the chat panel on screen during launch.
-        #if !BUBBLE_UI_TEST_HOST
+        #if BUBBLE_UI_TEST_HOST
+        if ProcessInfo.processInfo.arguments.contains("--test-disk-review") { monitors.start() }
+        #else
         session.connect(); monitors.start(); companion.start(); voice.start(); rss.start()
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()

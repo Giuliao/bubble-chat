@@ -18,6 +18,7 @@ struct MonitorSettings: View {
     }
     var body: some View {
         SettingsCard("主动提醒", symbol: "bell.badge") {
+            DiskSpaceSettings(options: $monitor.options.diskSettings, disk: monitor.disk)
             GroupBox("CPU") {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle("CPU 占用过高时预警", isOn: $monitor.options.cpuEnabled)
@@ -58,7 +59,7 @@ struct MonitorSettings: View {
             }
             Toggle("为 CPU、内存和天气提醒生成 Agent 建议", isOn: $monitor.options.piAdviceEnabled)
                 .accessibilityIdentifier("settings.monitor.advice")
-            Text(monitor.configError ?? "应用排行在本机生成。开启建议后，Agent 会根据排行给出处理方法；是否共享应用名由各自开关控制。不发送独立进程名、路径、聊天或坐标。App 退出后不监控。").font(.caption).foregroundStyle(.secondary)
+            Text(monitor.configError ?? "应用排行在本机生成。开启建议后，Agent 会根据排行给出处理方法；是否共享应用名由各自开关控制。不发送独立进程名、路径、聊天或坐标。磁盘 AI 分析单独开启。App 退出后不监控。").font(.caption).foregroundStyle(.secondary)
         }.onAppear {
             guard !draft.initialized else { return }; draft.initialized = true
             draft.lat = monitor.options.latitude.map { String($0) } ?? ""

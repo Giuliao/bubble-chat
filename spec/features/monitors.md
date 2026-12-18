@@ -2,10 +2,18 @@
 
 ## 入口与默认行为
 
-从「设置…」窗口的「主动提醒」区域配置。CPU、内存、天气和 Agent 建议是独立开关，默认关闭。提醒使用已有的桌面气泡，关闭聊天窗口不影响；退出 App 或系统睡眠时不采集。设置保存在 `~/.config/bubble-chat/monitors.json`。
+从「设置…」窗口的「主动提醒」区域配置。CPU、内存、磁盘空间、天气和 Agent 建议是独立开关，默认关闭。提醒使用已有的桌面气泡，关闭聊天窗口不影响；退出 App 或系统睡眠时不采集。设置保存在 `~/.config/bubble-chat/monitors.json`。
 
 ## 规则及数据边界
 
+### 磁盘空间
+
+- **何时提醒**：启用、唤醒或更改阈值后立即检查主目录所在卷，此后每 5 分钟检查一次。可用空间严格小于阈值（默认 20 GB，可设 1～10000 的整 GB，十进制）时弹出气泡并启动分析。同一轮轮询持续低于阈值不重复提醒；恢复后再跌破会重新提醒。也可点「立即用 AI 分析」。
+- **AI 看到什么**：磁盘监控开关即为单独的 AI 分析开关。开启前会说明发送范围：`~/Downloads`、`~/Library/Caches`、`~/.cache`、`~/Library/Logs` 和 `~/Library/Developer/Xcode/DerivedData`。按磁盘实际占用取样，不按扩展名或预设清理类别判断；每处最多遍历 25,000 项，向当前 Agent 提供样本内最大的 40 个普通文件的编号、主目录相对路径、占用和距修改天数，以及可用空间和阈值。不读取正文，不跟随符号链接、跨卷或处理多硬链接。范围有限，不能代表整个磁盘；有截断或读取限制时标记部分结果。
+- **如何决定**：AI 根据这次样本动态分组，分别说明可考虑清理、应保留或需判断的理由。每组可展开核对具体文件。用户用自己的话表达取舍，例如「只清第 1 组里的 F2，其余保留」或「全部保留」。应用将说明交给当前 AI 形成草案，只接受本次报告中存在的文件编号，未列入的一律保留。说明可改写；一旦修改，旧草案立即失效。AI 不可用、返回无效或引用清单外目标，都不执行，不用预设规则代替分析。
+- **如何执行**：在草案中核对实际路径、数量和估算占用，再点「执行清理…」并确认才永久删除，不经过废纸篓。取消、关闭或说「清理」本身都不触发删除。不递归删目录；执行前重新核对文件身份和元数据，跳过已变化、消失或不可核对的文件。显示成功、跳过及失败数，并重新读取可用空间。AI 请求独立于主聊天，不授予清理权限；报告和用户决定不写入聊天记录或诊断日志。
+
+### 其他提醒
 - **CPU**：每秒读取 macOS 的整机 CPU 累计计数器，以相邻采样的忙碌时间占比计算全机利用率，不等同于 `load average` 或单个进程的百分比。连续 10 秒严格高于 90% 时提示一次；连续 15 秒低于 80% 才重新布防。睡眠、读数缺失或采样间隔异常不会计入连续时间。
 - **天气**：手动填入地点坐标（可用城市中心，不使用定位权限）。启用、地点变更或唤醒后立即拉取 Open-Meteo，随后每 15 分钟轮询，失败约 30→60 分钟退避。比较当前气温与未来 3 小时内的逐时预报，任一预测温差达到设置值（默认 6°C）即提醒；同方向 3 小时内不重复通知（App 运行期间）。这是预报变化，不是气象局预警；坐标仅发给天气接口。
 - **CPU 排行**：告警后后台隔约 0.6 秒取两次可访问进程的累计 CPU 时间，按增量列出最多三个应用。100% 表示占满一个逻辑核心，多核可超过 100%；不同于触发告警的全机占比，也不代表过去整段 10 秒。
@@ -16,4 +24,4 @@
 
 ## 实现与验证
 
-实现入口：`MonitorRules.swift` 定义 CPU、天气规则和提醒正文，`MonitorSources.swift` 提供整机 CPU 与天气数据，`MemoryMonitor.swift` 提供内存读数、阈值及足迹采样。`CPUProcessSampler.swift` 与内存采样共用 `ProcessRanking.swift` 的应用归属和排序逻辑。`MonitorCoordinator.swift` 管理开关与系统休眠，`BackgroundAgent.swift` 路由可选建议。回归见 `MonitorTests`、`MemoryMonitorTests` 和 `ResourceMonitorUITests`。
+实现入口：`MonitorRules.swift` 定义 CPU、天气规则和提醒正文，`MonitorSources.swift` 提供整机 CPU 与天气数据，`MemoryMonitor.swift` 提供内存读数、阈值及足迹采样。`CPUProcessSampler.swift` 与内存采样共用 `ProcessRanking.swift` 的应用归属和排序逻辑。`MonitorCoordinator.swift` 管理开关与系统休眠，`BackgroundAgent.swift` 路由可选建议。文件扫描和执行在 `DiskSpace.swift`，模型输入与结构化回复校验在 `DiskAnalysis.swift`，轮询和取舍流程在 `DiskSpaceMonitor.swift`，复核界面在 `DiskSpaceSettings.swift`。回归见 `MonitorTests`、`MemoryMonitorTests`、`ResourceMonitorUITests`、`DiskSpaceTests`、`DiskAnalysisTests` 和 `DiskCleanupUITests`。

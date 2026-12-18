@@ -275,7 +275,9 @@ struct AllSettings: View {
                     }
                 }
                 Section("服务") {
-                    ForEach(SettingsPage.allCases.filter { !$0.isBubble && $0 != .theme && $0 != .voice }) { page in Label(page.rawValue, systemImage: page.icon).tag(page) }
+                    ForEach(SettingsPage.allCases.filter { !$0.isBubble && $0 != .theme && $0 != .voice }) { page in
+                        Label(page.rawValue, systemImage: page.icon).accessibilityIdentifier("settings.service.\(page.icon)").tag(page)
+                    }
                 }
             }.listStyle(.sidebar).accessibilityLabel("设置分类").frame(width: 174)
             Divider()

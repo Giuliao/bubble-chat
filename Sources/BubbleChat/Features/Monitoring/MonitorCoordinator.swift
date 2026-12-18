@@ -13,6 +13,7 @@ import ChatCore
     @Published private(set) var configError: String?
     // Third argument is the richer local presentation, not main-conversation context.
     private let file: URL, advisor: BackgroundAgent, show: (String, String, String?) -> Void
+    let disk: DiskSpaceMonitor
     private let log: DiagnosticLog
     private var cpuState: String?
     private var cpuTimer: Timer?, cpuRanking: Task<Void, Never>?, weatherTask: Task<Void, Never>?
@@ -21,7 +22,23 @@ import ChatCore
     private var lastCPU: (CPUReading, TimeInterval)?, cpu = CPURule(), weather = WeatherRule()
     private var active = false
     private var suspended = false
-    init(chat: ChatSession, log: DiagnosticLog, show: @escaping (String, String, String?) -> Void) {
+    init(chat: ChatSession, log: DiagnosticLog, diskService: DiskCleanupService = DiskCleanupService(), diskAlert: @escaping (String) -> Void = { _ in },
+         show: @escaping (String, String, String?) -> Void) {
+        let diskAdvisor = chat.backgroundAgent(timeout: 60, output: .structured)
+        disk = DiskSpaceMonitor(service: diskService, ask: { prompt in
+            #if BUBBLE_UI_TEST_HOST
+            if ProcessInfo.processInfo.arguments.contains("--test-disk-review") {
+                return prompt.contains("用户决定：") ? #"{"reply":"只清理示例日志","delete":[1]}"# : #"{"summary":"分析了示例日志","groups":[{"title":"示例日志","reason":"仅在无需排错时清理","recommendation":"review","files":[1]}]}"#
+            }
+            #endif
+            return try await withCheckedThrowingContinuation { continuation in
+                let accepted = diskAdvisor.request(prompt: prompt, notifyOnCancel: true) { text in
+                    if let text { continuation.resume(returning: text) }
+                    else { continuation.resume(throwing: CocoaError(.coderInvalidValue)) }
+                }
+                if !accepted { continuation.resume(throwing: CocoaError(.featureUnsupported)) }
+            }
+        }, cancelAI: { diskAdvisor.cancel() }, alert: diskAlert)
         memoryAdvisor = chat.backgroundAgent()
         file = chat.root.appendingPathComponent("monitors.json"); advisor = chat.backgroundAgent(); self.show = show; self.log = log
         options = (try? JSONDecoder().decode(MonitorOptions.self, from: Data(contentsOf: file))) ?? MonitorOptions()
@@ -29,17 +46,17 @@ import ChatCore
         center.publisher(for: NSWorkspace.willSleepNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self else { return }
             self.suspended = true; self.lastCPU = nil; self.cpu = CPURule()
-            self.cancelCPURanking(); self.stopMemory(); self.stopWeather(); self.advisor.cancel()
+            self.cancelCPURanking(); self.stopMemory(); self.stopWeather(); self.disk.stop(); self.advisor.cancel()
         }.store(in: &notifications)
         center.publisher(for: NSWorkspace.didWakeNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self else { return }; self.suspended = false; self.lastCPU = nil
-            if self.active { self.startMemory(); self.restartWeather() }
+            if self.active { self.startMemory(); self.restartWeather(); self.disk.start(self.options.diskSettings) }
         }.store(in: &notifications)
     }
-    func start() { active = true; startCPU(); startMemory(); restartWeather() }
+    func start() { active = true; startCPU(); startMemory(); restartWeather(); disk.start(options.diskSettings) }
     func stop() {
         active = false; cpuTimer?.invalidate(); cpuTimer = nil
-        cancelCPURanking(); stopMemory(); stopWeather(); advisor.cancel()
+        cancelCPURanking(); stopMemory(); stopWeather(); disk.stop(); advisor.cancel()
     }
     private func save() {
         do {
@@ -50,6 +67,7 @@ import ChatCore
     }
     private func configure(from old: MonitorOptions) {
         guard active else { return }
+        if !suspended, old.diskSettings != options.diskSettings { disk.start(options.diskSettings) }
         if old.cpuEnabled != options.cpuEnabled { startCPU() }
         if old.memorySettings.enabled != options.memorySettings.enabled { startMemory() }
         if !options.piAdviceEnabled || old.memorySettings.shareAppNames != options.memorySettings.shareAppNames { memoryAdvisor.cancel() }
