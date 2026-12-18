@@ -7,6 +7,9 @@ import ChatCore
     @Published var options: MonitorOptions { didSet { if oldValue != options { save(); configure(from: oldValue) } } }
     @Published private(set) var cpuStatus = "未启用"
     @Published private(set) var weatherStatus = "未启用"
+    @Published private(set) var memoryStatus = "未启用"
+    private let memoryAdvisor: BackgroundAgent
+    private var memoryTask: Task<Void, Never>?
     @Published private(set) var configError: String?
     // Third argument is the richer local presentation, not main-conversation context.
     private let file: URL, advisor: BackgroundAgent, show: (String, String, String?) -> Void
@@ -19,23 +22,24 @@ import ChatCore
     private var active = false
     private var suspended = false
     init(chat: ChatSession, log: DiagnosticLog, show: @escaping (String, String, String?) -> Void) {
+        memoryAdvisor = chat.backgroundAgent()
         file = chat.root.appendingPathComponent("monitors.json"); advisor = chat.backgroundAgent(); self.show = show; self.log = log
         options = (try? JSONDecoder().decode(MonitorOptions.self, from: Data(contentsOf: file))) ?? MonitorOptions()
         let center = NSWorkspace.shared.notificationCenter
         center.publisher(for: NSWorkspace.willSleepNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self else { return }
             self.suspended = true; self.lastCPU = nil; self.cpu = CPURule()
-            self.cancelCPURanking(); self.stopWeather(); self.advisor.cancel()
+            self.cancelCPURanking(); self.stopMemory(); self.stopWeather(); self.advisor.cancel()
         }.store(in: &notifications)
         center.publisher(for: NSWorkspace.didWakeNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self else { return }; self.suspended = false; self.lastCPU = nil
-            if self.active { self.restartWeather() }
+            if self.active { self.startMemory(); self.restartWeather() }
         }.store(in: &notifications)
     }
-    func start() { active = true; startCPU(); restartWeather() }
+    func start() { active = true; startCPU(); startMemory(); restartWeather() }
     func stop() {
         active = false; cpuTimer?.invalidate(); cpuTimer = nil
-        cancelCPURanking(); stopWeather(); advisor.cancel()
+        cancelCPURanking(); stopMemory(); stopWeather(); advisor.cancel()
     }
     private func save() {
         do {
@@ -47,30 +51,39 @@ import ChatCore
     private func configure(from old: MonitorOptions) {
         guard active else { return }
         if old.cpuEnabled != options.cpuEnabled { startCPU() }
+        if old.memorySettings.enabled != options.memorySettings.enabled { startMemory() }
+        if !options.piAdviceEnabled || old.memorySettings.shareAppNames != options.memorySettings.shareAppNames { memoryAdvisor.cancel() }
         if old.weatherEnabled != options.weatherEnabled || old.location != options.location {
             if old.location != options.location { weather = WeatherRule() }; restartWeather()
         }
         if !options.piAdviceEnabled || old.cpuEnabled != options.cpuEnabled || old.weatherEnabled != options.weatherEnabled ||
             old.location != options.location || old.shareCPUAppNames != options.shareCPUAppNames { advisor.cancel() }
     }
-    private func emit(_ alert: MonitorAlert, id: String = UUID().uuidString, cpuTop: [CPUUsageEntry] = []) {
-        let shareNames = options.piAdviceEnabled && options.shareCPUAppNames == true
-        let localText = alert.notification(cpuTop: cpuTop)
-        let conversation = alert.notification(cpuTop: cpuTop, includeAppNames: shareNames, includeProcessNames: false)
-        if case .cpu = alert { show(conversation, id, localText) }
-        else { show(conversation, id, nil) }
+    func emit(_ alert: MonitorAlert, id: String = UUID().uuidString) {
+        let sharesNames: Bool, isRanked: Bool, agent: BackgroundAgent
+        switch alert {
+        case .cpu: sharesNames = options.piAdviceEnabled && options.shareCPUAppNames == true; isRanked = true; agent = advisor
+        case .memory: sharesNames = options.piAdviceEnabled && options.memorySettings.shareAppNames; isRanked = true; agent = memoryAdvisor
+        case .weather: sharesNames = false; isRanked = false; agent = advisor
+        }
+        func present(_ trace: String, advice: String? = nil) {
+            let context = alert.notification(includeAppNames: sharesNames, includeProcessNames: false, agentAdvice: advice)
+            show(context, trace, isRanked ? alert.notification(agentAdvice: advice) : nil)
+        }
+        present(id)
         guard options.piAdviceEnabled else { return }
         let adviceID = UUID().uuidString
         log.note("monitor id=\(id) advice_id=\(adviceID) requesting_agent")
-        advisor.request(prompt: alert.advicePrompt(cpuTop: cpuTop, shareCPUAppNames: shareNames), trace: { [log] status in
+        agent.request(prompt: alert.advicePrompt(shareAppNames: sharesNames), trace: { [log] status in
             log.note("agent source=monitor id=\(adviceID) \(status)")
-        }) { [weak self] text in
-            if let text { self?.show("Agent 建议：" + text, adviceID, nil) }
+        }) { text in
+            if let text { present(adviceID, advice: text) }
         }
     }
     private func cancelCPURanking() { cpuRanking?.cancel(); cpuRanking = nil }
 
     private func collectRanking(for alert: MonitorAlert) {
+        guard case let .cpu(latest, peak, duration, _) = alert else { return }
         let id = UUID().uuidString
         log.note("monitor kind=cpu id=\(id) threshold_triggered agent_advice=\(options.piAdviceEnabled)")
         cancelCPURanking()
@@ -79,7 +92,7 @@ import ChatCore
             guard !Task.isCancelled, let self, self.active, !self.suspended, self.options.cpuEnabled else { return }
             self.cpuRanking = nil
             self.log.note("monitor kind=cpu id=\(id) ranking=\(ranking.isEmpty ? "unavailable" : "sampled")")
-            self.emit(alert, id: id, cpuTop: ranking)
+            self.emit(.cpu(latest: latest, peak: peak, duration: duration, top: ranking), id: id)
         }
     }
     private func startCPU() {
@@ -112,6 +125,29 @@ import ChatCore
             traceCPU("sample_gap")
         } else if let value {
             traceCPU(value > CPURule.threshold ? "above_threshold" : "at_or_below_threshold")
+        }
+    }
+    private func stopMemory() {
+        memoryTask?.cancel(); memoryTask = nil; memoryAdvisor.cancel()
+    }
+    private func startMemory() {
+        stopMemory()
+        guard options.memorySettings.enabled else { memoryStatus = "未启用"; return }
+        guard active, !suspended else { return }
+        memoryStatus = "正在采样…"
+        memoryTask = Task { [weak self] in
+            var rule = MemoryRule()
+            while !Task.isCancelled {
+                guard let self else { return }
+                let reading = HostMemory.read()
+                self.memoryStatus = reading.map { "当前 \($0.percent.formatted(.number.precision(.fractionLength(1))))%" } ?? "无法读取内存"
+                if case let .memory(high, _) = rule.observe(reading) {
+                    let ranking = await MemoryProcessSampler.top()
+                    guard !Task.isCancelled, self.active, !self.suspended, self.options.memorySettings.enabled else { return }
+                    self.emit(.memory(high, top: ranking))
+                }
+                do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
+            }
         }
     }
     private func stopWeather() { weatherGeneration = UUID(); weatherTask?.cancel(); weatherTask = nil }

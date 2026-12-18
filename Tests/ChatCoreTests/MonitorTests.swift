@@ -60,27 +60,27 @@ struct MonitorTests {
         var after = increments.mapValues { ProcessCPUReading(startedAt: 1, cpuNanoseconds: old.cpuNanoseconds + $0, sampledAt: 101) }
         after[6] = ProcessCPUReading(startedAt: 2, cpuNanoseconds: 20_000_000_000, sampledAt: 101)
         let ranked = CPUProcessSampler.rank(before: before, after: after, identify: { pid, _ in
-            paths[pid].map { CPUProcessSampler.Identity(path: $0, processName: nil) }
-        }, appDisplayName: { _ in nil })
-        #expect(ranked.map(\.name) == ["Example", "Other", "test-compiler"])
-        #expect(ranked.map(\.kind) == [.app, .app, .process])
-        #expect(ranked.map(\.percentOfCore) == [136, 90, 63])
-        #expect(CPUProcessSampler.appPath(containing: "/tmp/not-a-bundle.app/bin/test") == nil)
+            paths[pid].map { ProcessRanking.Identity(path: $0, processName: nil) }
+        })
+        #expect(ranked.map(\.name) == ["Example", "Other", "Less"])
+        #expect(ranked.allSatisfy { $0.kind == .app })
+        #expect(ranked.map(\.value) == [136, 90, 61])
+        #expect(ProcessRanking.appPath(containing: "/tmp/not-a-bundle.app/bin/test") == nil)
     }
 
     @Test func cpuRankingShowsNamesLocallyAndOnlySharesAppNamesWhenEnabled() throws {
-        let alert = MonitorAlert.cpu(latest: 95, peak: 98, duration: 10)
-        let ranking = [CPUUsageEntry(name: "Example Editor", kind: .app, percentOfCore: 183.2),
-                       CPUUsageEntry(name: "private-worker", kind: .process, percentOfCore: 121)]
-        let local = alert.notification(cpuTop: ranking)
+        let ranking = [CPUUsageEntry(name: "Example Editor", kind: .app, value: 183.2),
+                       CPUUsageEntry(name: "private-worker", kind: .process, value: 121)]
+        let alert = MonitorAlert.cpu(latest: 95, peak: 98, duration: 10, top: ranking)
+        let local = alert.notification()
         #expect(local.contains("Example Editor 183%") && local.contains("private-worker（进程） 121%"))
-        let redacted = alert.notification(cpuTop: ranking, includeAppNames: false, includeProcessNames: false)
+        let redacted = alert.notification(includeAppNames: false, includeProcessNames: false)
         #expect(redacted.contains("应用 #1 183%") && redacted.contains("进程 #2 121%"))
         #expect(!redacted.contains("Example Editor") && !redacted.contains("private-worker"))
-        let sharedContext = alert.notification(cpuTop: ranking, includeAppNames: true, includeProcessNames: false)
+        let sharedContext = alert.notification(includeAppNames: true, includeProcessNames: false)
         #expect(sharedContext.contains("Example Editor") && !sharedContext.contains("private-worker"))
         func rows(share: Bool) throws -> [[String: Any]] {
-            let json = try JSONSerialization.jsonObject(with: alert.payload(cpuTop: ranking, shareCPUAppNames: share)) as? [String: Any]
+            let json = try JSONSerialization.jsonObject(with: alert.payload(shareAppNames: share)) as? [String: Any]
             return try #require(json?["top_cpu"] as? [[String: Any]])
         }
         let anonymous = try rows(share: false)
@@ -89,8 +89,13 @@ struct MonitorTests {
         let named = try rows(share: true)
         #expect(named.first?["app_name"] as? String == "Example Editor")
         #expect(named.last?["app_name"] == nil)
-        #expect(alert.notification().contains("暂未获取到占用排行"))
-        #expect(!alert.advicePrompt().contains("top_cpu"))
+        let empty = MonitorAlert.cpu(latest: 95, peak: 98, duration: 10)
+        #expect(empty.notification().contains("暂未获取到占用排行"))
+        #expect(!empty.advicePrompt().contains("top_cpu"))
+        let followup = alert.notification(agentAdvice: "先确认榜首任务是否仍需要。")
+        #expect(followup.contains("Example Editor 183%") && followup.contains("Agent 建议：先确认榜首任务是否仍需要。"))
+        #expect(!alert.advicePrompt().contains("Example Editor"))
+        #expect(alert.advicePrompt(shareAppNames: true).contains("Example Editor"))
         let legacy = Data(#"{"cpuEnabled":true,"weatherEnabled":false,"piAdviceEnabled":true,"temperatureChange":6}"#.utf8)
         let options = try JSONDecoder().decode(MonitorOptions.self, from: legacy)
         #expect(options.cpuEnabled && options.piAdviceEnabled && options.shareCPUAppNames != true)

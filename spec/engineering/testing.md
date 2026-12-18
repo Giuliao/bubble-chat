@@ -11,6 +11,8 @@ sh scripts/test.sh --filter CaptionStackTests
 
 规则和协议优先用 Swift Testing 快速覆盖。`CaptionStackTests` 用 AppKit 离屏位图验证真实渲染和布局，包括涟漪、锚点与堆叠，不需要显示窗口。默认测试不生成动图、不依赖真实 Agent 和真实模型。
 
+CPU 和内存提醒的投递回归可单跑 `sh scripts/test.sh --filter MonitorDeliveryTests`。用固定排行驱动生产监控协调器和后台 Agent，由内存中的模型替身接收请求、控制回调；检查本地提醒先到、建议与原排行对应、失败或停止后不重复投递，以及两种应用名授权互不继承。这一层不需要 Xcode 图形界面或模型账号。
+
 ## 原生界面端到端测试
 
 需要完整 Xcode、可交互的 macOS 桌面，以及 XcodeGen。Xcode 仅用于这一层，不影响 SwiftPM 的应用构建和默认回归。
