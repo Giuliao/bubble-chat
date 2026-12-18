@@ -129,7 +129,9 @@ struct CaptionStackTests {
 
     @MainActor @Test func firstEntryDrawsAThinLineThenGrowsTheGlassWithoutRipples() throws {
         var feed = BubbleFeed()
-        let view = CaptionStack(frame: .zero), options = BubbleOptions()
+        let view = CaptionStack(frame: .zero)
+        var options = BubbleOptions()
+        options.followCorner = .bottomRight
         let screen = CGRect(x: 0, y: 0, width: 1000, height: 650)
         let target = CGRect(x: 420, y: 400, width: 160, height: 34)
         feed.update(UUID(), text: "首颗气泡\n\n下一段", final: true, now: 0)
@@ -150,6 +152,7 @@ struct CaptionStackTests {
         #expect((pixel(image, in: view, at: CGPoint(x: row.maxX - 8, y: row.midY))?.alphaComponent ?? 1) == 0)
         #expect((pixel(image, in: view, at: CGPoint(x: row.minX + 8, y: row.midY - 5))?.alphaComponent ?? 1) == 0)
         #expect(box.maxY - row.minY == target.minY - BubbleLayout.gap)
+        #expect(box.minX + row.maxX == target.maxX)
         _ = render(0.44)
         let growing = try #require(view.backdrops.first)
         #expect(growing.frame.height > 2 && growing.frame.height < row.height)
@@ -159,6 +162,21 @@ struct CaptionStackTests {
         #expect(feed.visible.first?.text == "首")
         _ = render(0.85)
         #expect(feed.visible.map(\.revealsWithLine) == [true, false])
+    }
+
+    @MainActor @Test func verticalLiftDoesNotMoveAnOutsideBubbleIntoItsTarget() throws {
+        let screen = CGRect(x: 0, y: 0, width: 800, height: 500)
+        let view = CaptionStack(frame: .zero), options = BubbleOptions()
+        var feed = BubbleFeed()
+        feed.update(UUID(), text: "不要挡住焦点", final: true, now: 0)
+        feed.advance(now: 0, seconds: 6, animate: false)
+        _ = view.update(items: feed.visible, screen: screen, options: options)
+        let height = try #require(view.rowFrames.first?.height)
+        // Above cannot fit; below has room for the plate but not the usual gap.
+        let target = CGRect(x: 21, y: 20 + height, width: 758, height: 450 - height)
+        let box = view.update(items: feed.visible, screen: screen, options: options, rippleTime: 0, target: target)
+        let row = try #require(view.rowFrames.first)
+        #expect(box.maxY - row.minY <= target.minY)
     }
 
     @MainActor @Test func fadingRowsKeepSlotsUntilFullyTransparent() throws {

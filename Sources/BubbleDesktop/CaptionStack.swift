@@ -200,12 +200,9 @@ import ChatCore
         }
         cache = nextCache
         let sizes = measures.map { CGSize(width: $0.size.width, height: min(maxHeight, $0.size.height)) }
-        let world: [CGRect]
-        if let target, let context = BubbleLayout.contextFrames(sizes: sizes, screen: screen, target: target, flow: o.flow) {
-            world = context
-        } else {
-            world = BubbleLayout.frames(sizes: sizes, screen: screen, anchor: o.anchor, flow: o.flow)
-        }
+        let context = target.flatMap { BubbleLayout.contextFrames(sizes: sizes, screen: screen, target: $0,
+                                                                   corner: o.followCorner, flow: o.flow) }
+        let world = context ?? BubbleLayout.frames(sizes: sizes, screen: screen, anchor: o.anchor, flow: o.flow)
         let contentBox = world.reduce(CGRect.null) { $0.union($1) }
         guard !contentBox.isNull else { rows = []; needsDisplay = true; return .zero }
         // Reserve room outside the plates without moving their screen anchors or glass.
@@ -220,7 +217,12 @@ import ChatCore
         rows = items.indices.map { i in
             let r = world[i]
             let item = items[i]
-            let arrival = BubbleArrival.sample(age: item.revealsWithLine ? nil : rippleTime.map { $0 - item.appearedAt }, flow: o.flow)
+            var arrival = BubbleArrival.sample(age: item.revealsWithLine ? nil : rippleTime.map { $0 - item.appearedAt }, flow: o.flow)
+            if let target, context != nil {
+                // Limit vertical lift to the free gutter when a row is just outside the target.
+                if r.minY >= target.maxY { arrival.offset = min(arrival.offset, r.minY - target.maxY) }
+                if r.maxY <= target.minY { arrival.offset = max(arrival.offset, r.maxY - target.minY) }
+            }
             let local = CGRect(x: r.minX - box.minX, y: box.maxY - r.maxY + arrival.offset, width: r.width, height: r.height)
             let reveal = LineReveal.sample(frame: local, age: item.revealsWithLine && item.text.isEmpty ? revealTime.map { $0 - item.appearedAt } : nil)
             return Row(key: item.key, text: measures[i].attributed, frame: local, alpha: item.opacity, arrival: arrival, reveal: reveal)

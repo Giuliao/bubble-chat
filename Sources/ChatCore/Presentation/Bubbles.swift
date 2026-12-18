@@ -4,6 +4,12 @@ import CoreGraphics
 public enum BubbleAnchor: String, Codable, CaseIterable { case topLeft, topCenter, topRight, bottomLeft, bottomCenter, bottomRight }
 public enum BubbleFlow: String, Codable { case upward, downward }
 public enum BubblePlacement: String, Codable, CaseIterable { case fixed, focusedWindow, focusedElement }
+public enum BubbleFollowCorner: String, Codable, CaseIterable {
+    case topLeft, topRight, bottomLeft, bottomRight
+
+    fileprivate var isTop: Bool { self == .topLeft || self == .topRight }
+    fileprivate var isLeft: Bool { self == .topLeft || self == .bottomLeft }
+}
 /// Fixed sRGB values are portable across light/dark appearance and app restarts.
 public struct BubbleColor: Codable, Equatable {
     public var red, green, blue, alpha: Double
@@ -35,6 +41,7 @@ public struct BubbleOptions: Codable, Equatable {
     public var anchor: BubbleAnchor = .topLeft
     public var flow: BubbleFlow = .downward
     public var placement: BubblePlacement = .fixed
+    public var followCorner: BubbleFollowCorner = .topLeft
     public var lineRevealOnArrival = true
     public var seconds: Double = 6
     public static let letterSpacingRange = 0.0...8.0
@@ -68,6 +75,7 @@ public struct BubbleOptions: Codable, Equatable {
         anchor = try c.decodeIfPresent(BubbleAnchor.self, forKey: .anchor) ?? anchor
         flow = try c.decodeIfPresent(BubbleFlow.self, forKey: .flow) ?? flow
         placement = try c.decodeIfPresent(BubblePlacement.self, forKey: .placement) ?? placement
+        followCorner = try c.decodeIfPresent(BubbleFollowCorner.self, forKey: .followCorner) ?? followCorner
         lineRevealOnArrival = try c.decodeIfPresent(Bool.self, forKey: .lineRevealOnArrival) ?? lineRevealOnArrival
         seconds = try c.decodeIfPresent(Double.self, forKey: .seconds) ?? seconds
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? fontSize
@@ -298,26 +306,53 @@ public enum BubbleLayout {
         return result
     }
 
-    public static func contextFrames(sizes: [CGSize], screen: CGRect, target: CGRect, flow: BubbleFlow) -> [CGRect]? {
+    public static func contextFrames(sizes: [CGSize], screen: CGRect, target: CGRect,
+                                     corner: BubbleFollowCorner, flow: BubbleFlow) -> [CGRect]? {
         let area = screen.insetBy(dx: 20, dy: 20)
         let visible = target.intersection(screen)
-        guard !area.isEmpty, !visible.isEmpty, !sizes.isEmpty else { return nil }
-        let height = sizes.reduce(CGFloat(0)) { $0 + $1.height } + CGFloat(sizes.count - 1) * gap
-        let below = visible.minY - gap - height, above = visible.maxY + gap
-        let fitsBelow = below >= area.minY, fitsAbove = above + height <= area.maxY
-        let preferred: CGFloat
-        if flow == .downward {
-            preferred = fitsBelow ? below : (fitsAbove ? above : visible.maxY - gap - height)
-        } else {
-            preferred = fitsAbove ? above : (fitsBelow ? below : visible.minY + gap)
+        guard !area.isEmpty, !visible.isEmpty, let width = sizes.map(\.width).max() else { return nil }
+        let height = sizes.reduce(0) { $0 + $1.height } + CGFloat(sizes.count - 1) * gap
+        guard width <= area.width, height <= area.height else { return nil }
+
+        let cornerX = corner.isLeft ? visible.minX : visible.maxX - width
+        let cornerY = corner.isTop ? visible.maxY - height : visible.minY
+        let x = max(area.minX, min(area.maxX - width, cornerX))
+        let y = max(area.minY, min(area.maxY - height, cornerY))
+        let size = CGSize(width: width, height: height)
+
+        // Try both edges meeting at the chosen corner before looking across the target.
+        func outside(clearance: CGFloat) -> [(origin: CGPoint, alignLeft: Bool)] {
+            let above = (CGPoint(x: x, y: visible.maxY + clearance), corner.isLeft)
+            let below = (CGPoint(x: x, y: visible.minY - clearance - height), corner.isLeft)
+            let left = (CGPoint(x: visible.minX - clearance - width, y: y), false)
+            let right = (CGPoint(x: visible.maxX + clearance, y: y), true)
+            return [corner.isTop ? above : below, corner.isLeft ? left : right,
+                    corner.isTop ? below : above, corner.isLeft ? right : left]
         }
-        var y = max(area.minY, min(area.maxY - height, preferred))
+        func fits(_ candidate: (origin: CGPoint, alignLeft: Bool)) -> Bool {
+            area.contains(CGRect(origin: candidate.origin, size: size))
+        }
+        var origin: CGPoint
+        let alignLeft: Bool
+        // Give up the gutter before covering the target, even in a tight space.
+        if let candidate = outside(clearance: gap).first(where: fits) ?? outside(clearance: 0).first(where: fits) {
+            origin = candidate.origin
+            alignLeft = candidate.alignLeft
+        } else {
+            alignLeft = corner.isLeft
+            let available = visible.intersection(area)
+            let insetX = min(gap, max(0, available.width - width))
+            let insetY = min(gap, max(0, available.height - height))
+            origin = CGPoint(x: max(area.minX, min(area.maxX - width, cornerX + (corner.isLeft ? insetX : -insetX))),
+                             y: max(area.minY, min(area.maxY - height, cornerY + (corner.isTop ? -insetY : insetY))))
+        }
+
         var result = Array(repeating: CGRect.zero, count: sizes.count)
         for i in (flow == .downward ? Array(sizes.indices.reversed()) : Array(sizes.indices)) {
             let size = sizes[i]
-            let x = max(area.minX, min(area.maxX - size.width, visible.midX - size.width / 2))
-            result[i] = CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
-            y += size.height + gap
+            let rowX = alignLeft ? origin.x : origin.x + width - size.width
+            result[i] = CGRect(origin: CGPoint(x: rowX, y: origin.y), size: size)
+            origin.y += size.height + gap
         }
         return result
     }

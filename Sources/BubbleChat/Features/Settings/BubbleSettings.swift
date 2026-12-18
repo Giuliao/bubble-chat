@@ -6,6 +6,17 @@ private extension BubbleAnchor {
     var title: String { switch self { case .topLeft: return "左上"; case .topCenter: return "上方居中"; case .topRight: return "右上"; case .bottomLeft: return "左下"; case .bottomCenter: return "下方居中"; case .bottomRight: return "右下" } }
 }
 
+private extension BubbleFollowCorner {
+    var title: String {
+        switch self {
+        case .topLeft: return "左上"
+        case .topRight: return "右上"
+        case .bottomLeft: return "左下"
+        case .bottomRight: return "右下"
+        }
+    }
+}
+
 private extension BubblePlacement {
     var title: String {
         switch self {
@@ -56,12 +67,29 @@ struct BubbleSettings: View {
             }
             case .placement:
             SettingsCard("位置与打字", symbol: "rectangle.3.group") {
-                LabeledContent("出现位置") { Picker("出现位置", selection: $prefs.value.placement) { ForEach(BubblePlacement.allCases, id: \.self) { Text($0.title).tag($0) } }.labelsHidden().frame(maxWidth: 155) }
-                    .accessibilityIdentifier("settings.bubble.placement")
-                    .help("固定屏幕位置使用下面的角落；跟随模式会贴近当前前台窗口或键盘焦点元素。需要辅助功能权限，读取失败时回到固定位置。")
+                LabeledContent("出现位置") {
+                    Picker("出现位置", selection: $prefs.value.placement) {
+                        ForEach(BubblePlacement.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: 155)
+                    .accessibilityIdentifier("settings.bubble.placementMode")
+                }
+                .help("跟随模式会贴近当前前台窗口或键盘焦点元素。需要辅助功能权限，读取失败时回到固定位置。")
                 if prefs.value.placement == .fixed {
                     LabeledContent("屏幕位置") { Picker("屏幕位置", selection: $prefs.value.anchor) { ForEach(BubbleAnchor.allCases, id: \.self) { Text($0.title).tag($0) } }.labelsHidden().frame(maxWidth: 155) }
                 } else {
+                    LabeledContent("跟随角落") {
+                        Picker("跟随角落", selection: $prefs.value.followCorner) {
+                            ForEach(BubbleFollowCorner.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        .labelsHidden()
+                        .frame(maxWidth: 155)
+                        .pickerStyle(.menu)
+                        .accessibilityIdentifier("settings.bubble.followCorner")
+                    }
+                    .help("优先贴在所选角落外侧，四周放不下时才放到目标内侧。两种跟随模式共用此设置。")
                     Text("仅在气泡显示时读取目标位置；不读取标题或内容。未授权辅助功能时使用固定屏幕位置。")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("打开辅助功能设置…") {
