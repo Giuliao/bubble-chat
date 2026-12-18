@@ -3,6 +3,7 @@ import CoreGraphics
 
 public enum BubbleAnchor: String, Codable, CaseIterable { case topLeft, topCenter, topRight, bottomLeft, bottomCenter, bottomRight }
 public enum BubbleFlow: String, Codable { case upward, downward }
+public enum BubblePlacement: String, Codable, CaseIterable { case fixed, focusedWindow, focusedElement }
 /// Fixed sRGB values are portable across light/dark appearance and app restarts.
 public struct BubbleColor: Codable, Equatable {
     public var red, green, blue, alpha: Double
@@ -33,6 +34,8 @@ public struct BubbleOptions: Codable, Equatable {
     public var bubbleFrostedGlass = false
     public var anchor: BubbleAnchor = .topLeft
     public var flow: BubbleFlow = .downward
+    public var placement: BubblePlacement = .fixed
+    public var lineRevealOnArrival = true
     public var seconds: Double = 6
     public static let letterSpacingRange = 0.0...8.0
     public static let lineSpacingRange = 0.0...24.0
@@ -64,6 +67,8 @@ public struct BubbleOptions: Codable, Equatable {
         bubbleFrostedGlass = try c.decodeIfPresent(Bool.self, forKey: .bubbleFrostedGlass) ?? false
         anchor = try c.decodeIfPresent(BubbleAnchor.self, forKey: .anchor) ?? anchor
         flow = try c.decodeIfPresent(BubbleFlow.self, forKey: .flow) ?? flow
+        placement = try c.decodeIfPresent(BubblePlacement.self, forKey: .placement) ?? placement
+        lineRevealOnArrival = try c.decodeIfPresent(Bool.self, forKey: .lineRevealOnArrival) ?? lineRevealOnArrival
         seconds = try c.decodeIfPresent(Double.self, forKey: .seconds) ?? seconds
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? fontSize
         letterSpacing = try c.decodeIfPresent(Double.self, forKey: .letterSpacing) ?? letterSpacing
@@ -128,6 +133,7 @@ public struct BubbleFeed {
         public let key: Key
         /// Monotonic time the row first occupied a visible slot, not when its text arrived.
         public fileprivate(set) var appearedAt: TimeInterval = 0
+        public fileprivate(set) var revealsWithLine = false
         public fileprivate(set) var opacity = 1.0
         public fileprivate(set) var text = "" // only the text already revealed on screen
         public fileprivate(set) var content: BubbleText
@@ -168,6 +174,7 @@ public struct BubbleFeed {
     private var openMarkdown: [UUID: MarkdownSnapshot] = [:]
     public init() {}
     public var hasWork: Bool { !visible.isEmpty || !waiting.isEmpty }
+    public static let lineRevealDuration: TimeInterval = 0.56
     public func contains(_ message: UUID) -> Bool {
         visible.contains { $0.key.message == message } || waiting.contains { $0.key.message == message }
     }
@@ -211,7 +218,10 @@ public struct BubbleFeed {
         for i in visible.indices { visible[i].complete = true }
         for i in waiting.indices { waiting[i].complete = true }; knownCounts.removeAll()
     }
-    public mutating func advance(now: TimeInterval, seconds: Double, rate: Double = 32, animate: Bool = true, paragraphDelay: Double = 0, fadeDuration: Double = 0) {
+    public mutating func advance(now: TimeInterval, seconds: Double, rate: Double = 32, animate: Bool = true, paragraphDelay: Double = 0, fadeDuration: Double = 0, lineReveal: Bool = false) {
+        // The opening drawing must finish before typing or the hold timer begins.
+        if animate, lineReveal, let first = visible.first, first.revealsWithLine,
+           first.lastTick == nil, now - first.appearedAt < Self.lineRevealDuration { return }
         for i in visible.indices {
             let previous = visible[i].holdFrom
             visible[i].tick(now, rate: rate, animate: animate)
@@ -229,7 +239,9 @@ public struct BubbleFeed {
         // Keep the predecessor's completion time even after it has faded off screen.
         if !next.instant, let end = lastParagraphEnd, end.key.message == next.key.message,
            end.key.index + 1 == next.key.index, now < end.time + paragraphDelay { return }
-        var item = waiting.removeFirst(); item.appearedAt = now; item.tick(now, rate: rate, animate: animate)
+        var item = waiting.removeFirst(); item.appearedAt = now
+        item.revealsWithLine = lineReveal && animate && visible.isEmpty && item.key.index == 0
+        if !item.revealsWithLine { item.tick(now, rate: rate, animate: animate) }
         if !item.instant, let t = item.holdFrom { lastParagraphEnd = (item.key, t) }
         visible.append(item)
     }
@@ -270,6 +282,46 @@ public struct BubbleFeed {
 /// AppKit coordinates; anchors place the whole stack, flow controls the order within it.
 public enum BubbleLayout {
     public static let gap: CGFloat = 12
+
+    /// Accessibility rectangles use a top-left origin on the primary display, in points.
+    public static func appKitFrame(_ frame: CGRect, primaryTop: CGFloat) -> CGRect {
+        CGRect(x: frame.minX, y: primaryTop - frame.maxY, width: frame.width, height: frame.height)
+    }
+
+    public static func screenIndex(for target: CGRect, screens: [CGRect]) -> Int? {
+        var result: Int?, largest: CGFloat = 0
+        for (index, screen) in screens.enumerated() {
+            let part = screen.intersection(target)
+            guard !part.isNull, part.width * part.height > largest else { continue }
+            largest = part.width * part.height; result = index
+        }
+        return result
+    }
+
+    public static func contextFrames(sizes: [CGSize], screen: CGRect, target: CGRect, flow: BubbleFlow) -> [CGRect]? {
+        let area = screen.insetBy(dx: 20, dy: 20)
+        let visible = target.intersection(screen)
+        guard !area.isEmpty, !visible.isEmpty, !sizes.isEmpty else { return nil }
+        let height = sizes.reduce(CGFloat(0)) { $0 + $1.height } + CGFloat(sizes.count - 1) * gap
+        let below = visible.minY - gap - height, above = visible.maxY + gap
+        let fitsBelow = below >= area.minY, fitsAbove = above + height <= area.maxY
+        let preferred: CGFloat
+        if flow == .downward {
+            preferred = fitsBelow ? below : (fitsAbove ? above : visible.maxY - gap - height)
+        } else {
+            preferred = fitsAbove ? above : (fitsBelow ? below : visible.minY + gap)
+        }
+        var y = max(area.minY, min(area.maxY - height, preferred))
+        var result = Array(repeating: CGRect.zero, count: sizes.count)
+        for i in (flow == .downward ? Array(sizes.indices.reversed()) : Array(sizes.indices)) {
+            let size = sizes[i]
+            let x = max(area.minX, min(area.maxX - size.width, visible.midX - size.width / 2))
+            result[i] = CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
+            y += size.height + gap
+        }
+        return result
+    }
+
     public static func frames(sizes: [CGSize], screen: CGRect, anchor: BubbleAnchor, flow: BubbleFlow) -> [CGRect] {
         let area = screen.insetBy(dx: 20, dy: 20)
         let height = sizes.reduce(CGFloat(0)) { $0 + $1.height } + CGFloat(max(0, sizes.count - 1)) * gap

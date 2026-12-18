@@ -10,6 +10,24 @@ import ChatCore
         let frame: CGRect
         let alpha: Double
         let arrival: BubbleArrival
+        let reveal: LineReveal?
+        var plateFrame: CGRect { reveal?.frame ?? frame }
+    }
+    struct LineReveal {
+        let frame: CGRect
+        let expansion: CGFloat
+
+        static func sample(frame: CGRect, age: TimeInterval?) -> Self? {
+            guard let age, age >= 0, age < BubbleFeed.lineRevealDuration else { return nil }
+            let drawDuration = 0.32
+            let draw = min(1, age / drawDuration)
+            let expansion = min(1, max(0, (age - drawDuration) / (BubbleFeed.lineRevealDuration - drawDuration)))
+            func ease(_ value: CGFloat) -> CGFloat { value * value * (3 - 2 * value) }
+            let e = ease(expansion)
+            let height = 2 + (frame.height - 2) * e
+            let width = max(2, frame.width * ease(draw))
+            return Self(frame: CGRect(x: frame.minX, y: frame.midY - height / 2, width: width, height: height), expansion: e)
+        }
     }
     struct BubbleArrival {
         struct Ring {
@@ -56,10 +74,13 @@ import ChatCore
     private var rows: [Row] = []
     var rowFrames: [CGRect] { rows.map(\.frame) }
     public var backdrops: [(frame: CGRect, radius: CGFloat, opacity: Double)] {
-        rows.map { ($0.frame, cornerRadius(for: $0), $0.alpha) }
+        rows.compactMap { row in
+            let opacity = row.alpha * (row.reveal?.expansion ?? 1)
+            return opacity > 0 ? (row.plateFrame, cornerRadius(for: row), opacity) : nil
+        }
     }
     private func cornerRadius(for row: Row) -> CGFloat {
-        min(row.frame.height / 2, (cache[row.key]?.typography.font ?? 24) * 0.62)
+        min(row.plateFrame.height / 2, (cache[row.key]?.typography.font ?? 24) * 0.62)
     }
     private static let shadowPadding: CGFloat = 18
     private static let shadowBlur: CGFloat = 7
@@ -135,7 +156,8 @@ import ChatCore
 
     /// Returns the one window's desktop frame. Rows use top-down local coordinates.
     public func update(items: [BubbleFeed.Item], screen: CGRect, options o: BubbleOptions,
-                       rippleTime: TimeInterval? = nil, rippleAccent: BubbleColor? = nil) -> CGRect {
+                       rippleTime: TimeInterval? = nil, rippleAccent: BubbleColor? = nil,
+                       target: CGRect? = nil, revealTime: TimeInterval? = nil) -> CGRect {
         let autoWidth = min(max(380, screen.width * 0.42), 630) - 2 * dx
         let available = max(1, min(screen.width - 40 - 2 * dx, o.maxTextWidth ?? autoWidth))
         let typography = Typography(font: o.fontSize, letterSpacing: o.letterSpacing, lineSpacing: o.lineSpacing, width: available, color: o.textColor)
@@ -161,10 +183,14 @@ import ChatCore
                 let inner: CGSize
                 if let table {
                     let lastVisible = table.rows.last { $0.first.map { $0.range.location < attributed.length } ?? false }
-                    inner = CGSize(width: table.size.width, height: lastVisible?.first?.frame.maxY ?? 0)
+                    let openingHeight = item.revealsWithLine ? (table.rows.first?.first?.frame.height ?? 0) : 0
+                    inner = CGSize(width: table.size.width, height: lastVisible?.first?.frame.maxY ?? openingHeight)
                 } else {
-                    let w = min(max(1, ceil(attributed.size().width)), available)
-                    let measured = attributed.boundingRect(with: CGSize(width: w, height: .greatestFiniteMagnitude), options: flags)
+                    let sample = attributed.length == 0 && item.revealsWithLine && rendered.length > 0
+                        ? rendered.attributedSubstring(from: (rendered.string as NSString).rangeOfComposedCharacterSequence(at: 0)) : attributed
+                    let minimum = item.revealsWithLine ? min(96, ceil(rendered.size().width)) : 1
+                    let w = min(max(1, minimum, ceil(sample.size().width)), available)
+                    let measured = sample.boundingRect(with: CGSize(width: w, height: .greatestFiniteMagnitude), options: flags)
                     inner = CGSize(width: w, height: ceil(measured.height))
                 }
                 m = Measurement(text: item.text, content: item.content, typography: typography, rendered: rendered,
@@ -174,7 +200,12 @@ import ChatCore
         }
         cache = nextCache
         let sizes = measures.map { CGSize(width: $0.size.width, height: min(maxHeight, $0.size.height)) }
-        let world = BubbleLayout.frames(sizes: sizes, screen: screen, anchor: o.anchor, flow: o.flow)
+        let world: [CGRect]
+        if let target, let context = BubbleLayout.contextFrames(sizes: sizes, screen: screen, target: target, flow: o.flow) {
+            world = context
+        } else {
+            world = BubbleLayout.frames(sizes: sizes, screen: screen, anchor: o.anchor, flow: o.flow)
+        }
         let contentBox = world.reduce(CGRect.null) { $0.union($1) }
         guard !contentBox.isNull else { rows = []; needsDisplay = true; return .zero }
         // Reserve room outside the plates without moving their screen anchors or glass.
@@ -188,9 +219,11 @@ import ChatCore
         let box = contentBox.insetBy(dx: -padding, dy: -padding)
         rows = items.indices.map { i in
             let r = world[i]
-            let arrival = BubbleArrival.sample(age: rippleTime.map { $0 - items[i].appearedAt }, flow: o.flow)
+            let item = items[i]
+            let arrival = BubbleArrival.sample(age: item.revealsWithLine ? nil : rippleTime.map { $0 - item.appearedAt }, flow: o.flow)
             let local = CGRect(x: r.minX - box.minX, y: box.maxY - r.maxY + arrival.offset, width: r.width, height: r.height)
-            return Row(key: items[i].key, text: measures[i].attributed, frame: local, alpha: items[i].opacity, arrival: arrival)
+            let reveal = LineReveal.sample(frame: local, age: item.revealsWithLine && item.text.isEmpty ? revealTime.map { $0 - item.appearedAt } : nil)
+            return Row(key: item.key, text: measures[i].attributed, frame: local, alpha: item.opacity, arrival: arrival, reveal: reveal)
         }
         fill = color(o.bezelColor)
         rippleInk = rippleAccent.map(color) ?? .controlAccentColor
@@ -234,22 +267,22 @@ import ChatCore
         // Keep the silhouette out of translucent plates and glass, including adjacent rows.
         let outsidePlates = CGMutablePath()
         outsidePlates.addRect(bounds)
-        for row in rows {
+        for row in rows where (row.reveal?.expansion ?? 1) > 0 {
             let radius = cornerRadius(for: row)
-            outsidePlates.addRoundedRect(in: row.frame, cornerWidth: radius, cornerHeight: radius)
+            outsidePlates.addRoundedRect(in: row.plateFrame, cornerWidth: radius, cornerHeight: radius)
         }
         context.addPath(outsidePlates)
         context.clip(using: .evenOdd)
-        for row in rows where row.alpha > 0 {
-            let extent = row.frame.insetBy(dx: -Self.shadowPadding, dy: -Self.shadowPadding)
+        for row in rows where row.alpha > 0 && (row.reveal?.expansion ?? 1) > 0 {
+            let extent = row.plateFrame.insetBy(dx: -Self.shadowPadding, dy: -Self.shadowPadding)
             guard extent.intersects(dirtyRect) else { continue }
             let radius = cornerRadius(for: row)
             context.saveGState()
-            context.setAlpha(row.alpha)
+            context.setAlpha(row.alpha * (row.reveal?.expansion ?? 1))
             context.setFillColor(CGColor(gray: 0, alpha: 1))
             context.setShadow(offset: CGSize(width: 0, height: -3), blur: Self.shadowBlur,
                               color: CGColor(gray: 0, alpha: shadowOpacity))
-            context.addPath(CGPath(roundedRect: row.frame, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            context.addPath(CGPath(roundedRect: row.plateFrame, cornerWidth: radius, cornerHeight: radius, transform: nil))
             context.fillPath()
             context.restoreGState()
         }
@@ -276,8 +309,14 @@ import ChatCore
             ctx.saveGState(); defer { ctx.restoreGState() }
             ctx.setAlpha(row.alpha); ctx.beginTransparencyLayer(auxiliaryInfo: nil)
             let radius = cornerRadius(for: row)
-            let plate = NSBezierPath(roundedRect: row.frame, xRadius: radius, yRadius: radius)
+            let plate = NSBezierPath(roundedRect: row.plateFrame, xRadius: radius, yRadius: radius)
             plate.addClip(); fill.setFill(); plate.fill()
+            if let reveal = row.reveal {
+                rippleInk.withAlphaComponent(rippleInk.alphaComponent * (1 - reveal.expansion)).setFill()
+                plate.fill()
+                ctx.endTransparencyLayer()
+                continue
+            }
             let area = row.frame.insetBy(dx: dx, dy: dy)
             if area.width > 0 && area.height > 0 {
                 ctx.clip(to: area)

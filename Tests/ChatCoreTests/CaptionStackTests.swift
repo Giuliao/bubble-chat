@@ -127,6 +127,40 @@ struct CaptionStackTests {
         #expect(settledImage.tiffRepresentation == regularImage.tiffRepresentation)
     }
 
+    @MainActor @Test func firstEntryDrawsAThinLineThenGrowsTheGlassWithoutRipples() throws {
+        var feed = BubbleFeed()
+        let view = CaptionStack(frame: .zero), options = BubbleOptions()
+        let screen = CGRect(x: 0, y: 0, width: 1000, height: 650)
+        let target = CGRect(x: 420, y: 400, width: 160, height: 34)
+        feed.update(UUID(), text: "首颗气泡\n\n下一段", final: true, now: 0)
+        func render(_ time: Double) -> CGRect {
+            feed.advance(now: time, seconds: 6, lineReveal: true)
+            let box = view.update(items: feed.visible, screen: screen, options: options,
+                                  rippleTime: time, rippleAccent: BubbleColor(0, 0.5, 1), target: target, revealTime: time)
+            view.setFrameSize(box.size)
+            return box
+        }
+        _ = render(0)
+        let box = render(0.16)
+        let row = try #require(view.rowFrames.first)
+        #expect(view.backdrops.isEmpty)
+        let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: image)
+        #expect((pixel(image, in: view, at: CGPoint(x: row.minX + 8, y: row.midY))?.alphaComponent ?? 0) > 0.7)
+        #expect((pixel(image, in: view, at: CGPoint(x: row.maxX - 8, y: row.midY))?.alphaComponent ?? 1) == 0)
+        #expect((pixel(image, in: view, at: CGPoint(x: row.minX + 8, y: row.midY - 5))?.alphaComponent ?? 1) == 0)
+        #expect(box.maxY - row.minY == target.minY - BubbleLayout.gap)
+        _ = render(0.44)
+        let growing = try #require(view.backdrops.first)
+        #expect(growing.frame.height > 2 && growing.frame.height < row.height)
+        #expect(growing.opacity > 0 && growing.opacity < 1)
+        _ = render(0.6)
+        #expect(view.backdrops.first?.opacity == 1)
+        #expect(feed.visible.first?.text == "首")
+        _ = render(0.85)
+        #expect(feed.visible.map(\.revealsWithLine) == [true, false])
+    }
+
     @MainActor @Test func fadingRowsKeepSlotsUntilFullyTransparent() throws {
         let screen = CGRect(x: 0, y: 0, width: 1024, height: 640), stack = CaptionStack(frame: .zero), o = BubbleOptions()
         var f = BubbleFeed(); f.update(UUID(), text: "一\n\n二\n\n三\n\n四", final: true, now: 0)

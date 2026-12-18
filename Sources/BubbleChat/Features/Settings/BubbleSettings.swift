@@ -6,6 +6,16 @@ private extension BubbleAnchor {
     var title: String { switch self { case .topLeft: return "左上"; case .topCenter: return "上方居中"; case .topRight: return "右上"; case .bottomLeft: return "左下"; case .bottomCenter: return "下方居中"; case .bottomRight: return "右下" } }
 }
 
+private extension BubblePlacement {
+    var title: String {
+        switch self {
+        case .fixed: return "固定屏幕位置"
+        case .focusedWindow: return "跟随当前窗口"
+        case .focusedElement: return "跟随焦点元素"
+        }
+    }
+}
+
 extension BubbleColor {
     var native: NSColor { NSColor(srgbRed: red, green: green, blue: blue, alpha: alpha) }
 }
@@ -46,12 +56,28 @@ struct BubbleSettings: View {
             }
             case .placement:
             SettingsCard("位置与打字", symbol: "rectangle.3.group") {
-                LabeledContent("屏幕位置") { Picker("屏幕位置", selection: $prefs.value.anchor) { ForEach(BubbleAnchor.allCases, id: \.self) { Text($0.title).tag($0) } }.labelsHidden().frame(maxWidth: 155) }
+                LabeledContent("出现位置") { Picker("出现位置", selection: $prefs.value.placement) { ForEach(BubblePlacement.allCases, id: \.self) { Text($0.title).tag($0) } }.labelsHidden().frame(maxWidth: 155) }
+                    .accessibilityIdentifier("settings.bubble.placement")
+                    .help("固定屏幕位置使用下面的角落；跟随模式会贴近当前前台窗口或键盘焦点元素。需要辅助功能权限，读取失败时回到固定位置。")
+                if prefs.value.placement == .fixed {
+                    LabeledContent("屏幕位置") { Picker("屏幕位置", selection: $prefs.value.anchor) { ForEach(BubbleAnchor.allCases, id: \.self) { Text($0.title).tag($0) } }.labelsHidden().frame(maxWidth: 155) }
+                } else {
+                    Text("仅在气泡显示时读取目标位置；不读取标题或内容。未授权辅助功能时使用固定屏幕位置。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("打开辅助功能设置…") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                }
                 LabeledContent("堆叠方向") { Picker("堆叠方向", selection: $prefs.value.flow) { Text("↑ 向上").tag(BubbleFlow.upward); Text("↓ 向下").tag(BubbleFlow.downward) }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 155) }
                 adjustment("打字速度", $prefs.value.charactersPerSecond, in: 8...80, step: 1, unit: "字/秒")
+                Toggle("首泡横线展开", isOn: $prefs.value.lineRevealOnArrival)
+                    .accessibilityIdentifier("settings.bubble.lineReveal")
+                    .help("第一颗气泡先画出横线，再展开并开始打字。")
                 Toggle("入场涟漪", isOn: $prefs.value.rippleOnArrival)
                     .accessibilityIdentifier("settings.bubble.arrivalRipple")
-                    .help("新气泡轻轻浮起，向外荡开短暂波纹。开启系统的「减少动态效果」时不播放。")
+                    .help("其他气泡延续原有的浮起和涟漪效果。")
             }
             case .timing:
             SettingsCard("显示时间", symbol: "timer") {

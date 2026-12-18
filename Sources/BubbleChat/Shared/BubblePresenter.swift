@@ -74,6 +74,8 @@ final class BubblePresenter {
     private let log: DiagnosticLog
     private var traced: [UUID: String] = [:]
     private let panel = CaptionPanel()
+    private let focusAnchor = BubbleFocusAnchor()
+    private var firstLookupDeadline: TimeInterval?
     private var feed = BubbleFeed(), tokens: Set<AnyCancellable> = []
     private var timer: Timer?, latest: (id: UUID, text: String, final: Bool)?
     private var clock: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -131,7 +133,14 @@ final class BubblePresenter {
         flush(); let opt = prefs.value.normalized
         let now = clock
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        feed.advance(now: now, seconds: opt.seconds, rate: opt.charactersPerSecond, animate: !reduceMotion, paragraphDelay: opt.paragraphDelay, fadeDuration: opt.effectiveFadeDuration(reduceMotion: reduceMotion))
+        if feed.hasWork, opt.placement != .fixed {
+            focusAnchor.sample(opt.placement, now: now)
+            if firstLookupDeadline == nil { firstLookupDeadline = now + 0.22 }
+            if feed.visible.isEmpty, !focusAnchor.ready, now < (firstLookupDeadline ?? now) { return }
+        }
+        feed.advance(now: now, seconds: opt.seconds, rate: opt.charactersPerSecond, animate: !reduceMotion,
+                     paragraphDelay: opt.paragraphDelay, fadeDuration: opt.effectiveFadeDuration(reduceMotion: reduceMotion),
+                     lineReveal: opt.lineRevealOnArrival)
         if !traced.isEmpty {
             let expired = traced.keys.filter { !feed.contains($0) }
             for id in expired {
@@ -140,15 +149,20 @@ final class BubblePresenter {
             }
         }
         guard feed.hasWork else {
+            firstLookupDeadline = nil; focusAnchor.reset()
             timer?.invalidate(); timer = nil; panel.updateGlass(enabled: false); panel.orderOut(nil); return
         }
-        guard let area = NSScreen.screens.first?.visibleFrame else {
+        let screens = NSScreen.screens
+        guard let primary = screens.first else {
             for (id, trace) in traced where noScreenReported.insert(id).inserted {
                 log.note("bubble id=\(trace) no_screen")
             }
             panel.orderOut(nil); return
         }
         guard !feed.visible.isEmpty else { panel.orderOut(nil); return }
+        let target = opt.placement == .fixed ? nil : focusAnchor.frame(primaryTop: primary.frame.maxY)
+        let targetScreen = target.flatMap { BubbleLayout.screenIndex(for: $0, screens: screens.map(\.visibleFrame)) }
+        let area = targetScreen.map { screens[$0].visibleFrame } ?? primary.visibleFrame
         // When following macOS, resolve from the native panel on each active frame.
         // Hidden bubbles start no additional timer, and the next bubble uses the current appearance.
         let dark = panel.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -156,7 +170,8 @@ final class BubblePresenter {
         let useRipple = opt.showsArrivalRipple(reduceMotion: reduceMotion)
         let themeIsDark = opt.theme == .dark || (opt.theme == .system && dark)
         let frame = panel.stack.update(items: feed.visible, screen: area, options: display,
-                                       rippleTime: useRipple ? now : nil, rippleAccent: display.accent(dark: themeIsDark))
+                                       rippleTime: useRipple ? now : nil, rippleAccent: display.accent(dark: themeIsDark),
+                                       target: target, revealTime: opt.lineRevealOnArrival && !reduceMotion ? now : nil)
         if panel.frame != frame { panel.setFrame(frame, display: false, animate: false) }
         panel.updateGlass(enabled: display.bubbleFrostedGlass)
         if !panel.isVisible { panel.orderFrontRegardless() }
