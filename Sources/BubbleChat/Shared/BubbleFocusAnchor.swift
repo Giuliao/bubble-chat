@@ -2,10 +2,64 @@ import AppKit
 import ApplicationServices
 import ChatCore
 
-/// Resolves geometry only while the presenter has bubbles, independently of its animation clock.
+@MainActor protocol BubbleFocusSampling {
+    func reset()
+    func sample(_ placement: BubblePlacement, now: TimeInterval)
+    var ready: Bool { get }
+    func frame(primaryTop: CGFloat) -> CGRect?
+}
+
+/// The focus anchor belongs to overlapping visible rows, not to a message or to the queue.
 @MainActor final class BubbleFocusAnchor {
-    private let queue = DispatchQueue(label: "bubble.focus-geometry", qos: .userInitiated)
+    private let sampler: BubbleFocusSampling
     private var placement: BubblePlacement = .fixed
+    private var lookupDeadline: TimeInterval?
+    private var hasDisplayed = false
+    private var displayedFrame: CGRect? // nil is a valid displayed position (fixed fallback).
+
+    init(sampler: BubbleFocusSampling) { self.sampler = sampler }
+
+    func setPlacement(_ placement: BubblePlacement) {
+        guard placement != self.placement else { return }
+        self.placement = placement
+        // When opting into a hold mid-stack, keep the position already on screen.
+        sampler.reset(); lookupDeadline = nil
+    }
+
+    func reset() {
+        sampler.reset(); lookupDeadline = nil; hasDisplayed = false; displayedFrame = nil
+    }
+
+    /// Called only once a waiting row can occupy an otherwise empty stack. Do not start
+    /// its typing or hold clock while waiting for the first accessibility lookup.
+    func canStartStack(now: TimeInterval) -> Bool {
+        guard placement != .fixed else { return true }
+        if lookupDeadline == nil {
+            reset()
+            lookupDeadline = now + 0.22
+        }
+        sampler.sample(placement, now: now)
+        if let deadline = lookupDeadline, !sampler.ready, now < deadline { return false }
+        lookupDeadline = nil
+        return true
+    }
+
+    func frame(primaryTop: CGFloat, now: TimeInterval, holdWhileVisible: Bool) -> CGRect? {
+        if placement == .focusedElement, holdWhileVisible, hasDisplayed { return displayedFrame }
+        if placement == .fixed {
+            displayedFrame = nil
+        } else {
+            sampler.sample(placement, now: now)
+            displayedFrame = sampler.frame(primaryTop: primaryTop)
+        }
+        hasDisplayed = true
+        return displayedFrame
+    }
+}
+
+/// Resolves geometry only while the presenter has bubbles, independently of its animation clock.
+@MainActor final class SystemBubbleFocusSampler: BubbleFocusSampling {
+    private let queue = DispatchQueue(label: "bubble.focus-geometry", qos: .userInitiated)
     private var generation = UUID()
     private var inFlight = false
     private var nextSample: TimeInterval = 0
@@ -13,13 +67,11 @@ import ChatCore
     private var ownFrame: CGRect?
     private(set) var ready = false
 
-    func reset(_ placement: BubblePlacement = .fixed) {
-        self.placement = placement
+    func reset() {
         generation = UUID(); nextSample = 0; quartzFrame = nil; ownFrame = nil; ready = false
     }
 
     func sample(_ placement: BubblePlacement, now: TimeInterval) {
-        if self.placement != placement { reset(placement) }
         guard placement != .fixed, !inFlight, now >= nextSample else { return }
         nextSample = now + 0.25
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else {

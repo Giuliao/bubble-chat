@@ -40,8 +40,10 @@ final class BubblePreviewUITests: XCTestCase {
         placement.click()
         let mode = settings.descendants(matching: .any).matching(identifier: "settings.bubble.placementMode").firstMatch
         let corner = settings.descendants(matching: .any).matching(identifier: "settings.bubble.followCorner").firstMatch
+        let hold = settings.descendants(matching: .any).matching(identifier: "settings.bubble.holdFocusWhileVisible").firstMatch
         XCTAssertTrue(mode.waitForExistence(timeout: 5))
         XCTAssertFalse(corner.exists)
+        XCTAssertFalse(hold.exists)
 
         func choose(_ title: String, in picker: XCUIElement) {
             picker.click()
@@ -53,8 +55,17 @@ final class BubblePreviewUITests: XCTestCase {
         choose("跟随当前窗口", in: mode)
         XCTAssertTrue(corner.waitForExistence(timeout: 5))
         choose("右下", in: corner)
+        XCTAssertFalse(hold.exists)
         choose("跟随焦点元素", in: mode)
         XCTAssertTrue(corner.waitForExistence(timeout: 5))
         XCTAssertEqual(corner.value as? String, "右下")
+        XCTAssertTrue(hold.waitForExistence(timeout: 5))
+        XCTAssertEqual(hold.value as? String, "1")
+        hold.click()
+        choose("跟随当前窗口", in: mode)
+        XCTAssertFalse(hold.exists)
+        choose("跟随焦点元素", in: mode)
+        XCTAssertTrue(hold.waitForExistence(timeout: 5))
+        XCTAssertEqual(hold.value as? String, "0")
     }
 }

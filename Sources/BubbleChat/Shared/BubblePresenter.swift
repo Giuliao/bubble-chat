@@ -74,8 +74,7 @@ final class BubblePresenter {
     private let log: DiagnosticLog
     private var traced: [UUID: String] = [:]
     private let panel = CaptionPanel()
-    private let focusAnchor = BubbleFocusAnchor()
-    private var firstLookupDeadline: TimeInterval?
+    private let focusAnchor = BubbleFocusAnchor(sampler: SystemBubbleFocusSampler())
     private var feed = BubbleFeed(), tokens: Set<AnyCancellable> = []
     private var timer: Timer?, latest: (id: UUID, text: String, final: Bool)?
     private var clock: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -133,14 +132,10 @@ final class BubblePresenter {
         flush(); let opt = prefs.value.normalized
         let now = clock
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if feed.hasWork, opt.placement != .fixed {
-            focusAnchor.sample(opt.placement, now: now)
-            if firstLookupDeadline == nil { firstLookupDeadline = now + 0.22 }
-            if feed.visible.isEmpty, !focusAnchor.ready, now < (firstLookupDeadline ?? now) { return }
-        }
+        focusAnchor.setPlacement(opt.placement)
         feed.advance(now: now, seconds: opt.seconds, rate: opt.charactersPerSecond, animate: !reduceMotion,
                      paragraphDelay: opt.paragraphDelay, fadeDuration: opt.effectiveFadeDuration(reduceMotion: reduceMotion),
-                     lineReveal: opt.lineRevealOnArrival)
+                     lineReveal: opt.lineRevealOnArrival, canStartStack: { focusAnchor.canStartStack(now: now) })
         if !traced.isEmpty {
             let expired = traced.keys.filter { !feed.contains($0) }
             for id in expired {
@@ -149,7 +144,7 @@ final class BubblePresenter {
             }
         }
         guard feed.hasWork else {
-            firstLookupDeadline = nil; focusAnchor.reset()
+            focusAnchor.reset()
             timer?.invalidate(); timer = nil; panel.updateGlass(enabled: false); panel.orderOut(nil); return
         }
         let screens = NSScreen.screens
@@ -160,7 +155,7 @@ final class BubblePresenter {
             panel.orderOut(nil); return
         }
         guard !feed.visible.isEmpty else { panel.orderOut(nil); return }
-        let target = opt.placement == .fixed ? nil : focusAnchor.frame(primaryTop: primary.frame.maxY)
+        let target = focusAnchor.frame(primaryTop: primary.frame.maxY, now: now, holdWhileVisible: opt.holdFocusWhileVisible)
         let targetScreen = target.flatMap { BubbleLayout.screenIndex(for: $0, screens: screens.map(\.visibleFrame)) }
         let area = targetScreen.map { screens[$0].visibleFrame } ?? primary.visibleFrame
         // When following macOS, resolve from the native panel on each active frame.

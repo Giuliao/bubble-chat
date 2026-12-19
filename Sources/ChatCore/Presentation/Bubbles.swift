@@ -42,6 +42,7 @@ public struct BubbleOptions: Codable, Equatable {
     public var flow: BubbleFlow = .downward
     public var placement: BubblePlacement = .fixed
     public var followCorner: BubbleFollowCorner = .topLeft
+    public var holdFocusWhileVisible = true
     public var lineRevealOnArrival = true
     public var seconds: Double = 6
     public static let letterSpacingRange = 0.0...8.0
@@ -76,6 +77,7 @@ public struct BubbleOptions: Codable, Equatable {
         flow = try c.decodeIfPresent(BubbleFlow.self, forKey: .flow) ?? flow
         placement = try c.decodeIfPresent(BubblePlacement.self, forKey: .placement) ?? placement
         followCorner = try c.decodeIfPresent(BubbleFollowCorner.self, forKey: .followCorner) ?? followCorner
+        holdFocusWhileVisible = try c.decodeIfPresent(Bool.self, forKey: .holdFocusWhileVisible) ?? holdFocusWhileVisible
         lineRevealOnArrival = try c.decodeIfPresent(Bool.self, forKey: .lineRevealOnArrival) ?? lineRevealOnArrival
         seconds = try c.decodeIfPresent(Double.self, forKey: .seconds) ?? seconds
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? fontSize
@@ -226,7 +228,7 @@ public struct BubbleFeed {
         for i in visible.indices { visible[i].complete = true }
         for i in waiting.indices { waiting[i].complete = true }; knownCounts.removeAll()
     }
-    public mutating func advance(now: TimeInterval, seconds: Double, rate: Double = 32, animate: Bool = true, paragraphDelay: Double = 0, fadeDuration: Double = 0, lineReveal: Bool = false) {
+    public mutating func advance(now: TimeInterval, seconds: Double, rate: Double = 32, animate: Bool = true, paragraphDelay: Double = 0, fadeDuration: Double = 0, lineReveal: Bool = false, canStartStack: () -> Bool = { true }) {
         // The opening drawing must finish before typing or the hold timer begins.
         if animate, lineReveal, let first = visible.first, first.revealsWithLine,
            first.lastTick == nil, now - first.appearedAt < Self.lineRevealDuration { return }
@@ -247,6 +249,7 @@ public struct BubbleFeed {
         // Keep the predecessor's completion time even after it has faded off screen.
         if !next.instant, let end = lastParagraphEnd, end.key.message == next.key.message,
            end.key.index + 1 == next.key.index, now < end.time + paragraphDelay { return }
+        guard !visible.isEmpty || canStartStack() else { return }
         var item = waiting.removeFirst(); item.appearedAt = now
         item.revealsWithLine = lineReveal && animate && visible.isEmpty && item.key.index == 0
         if !item.revealsWithLine { item.tick(now, rate: rate, animate: animate) }

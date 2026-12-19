@@ -90,6 +90,12 @@ struct BubbleSettings: View {
                         .accessibilityIdentifier("settings.bubble.followCorner")
                     }
                     .help("优先贴在所选角落外侧，四周放不下时才放到目标内侧。两种跟随模式共用此设置。")
+                    if prefs.value.placement == .focusedElement {
+                        Toggle("气泡显示期间保持位置", isOn: $prefs.value.holdFocusWhileVisible)
+                            .accessibilityIdentifier("settings.bubble.holdFocusWhileVisible")
+                        Text("所有气泡消失后，下一颗才跟随新焦点。关闭后，已显示的气泡也会随焦点移动。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Text("仅在气泡显示时读取目标位置；不读取标题或内容。未授权辅助功能时使用固定屏幕位置。")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("打开辅助功能设置…") {

@@ -135,9 +135,11 @@ struct BubbleTests {
         #expect(copy.anchor == .topRight); #expect(copy.flow == .downward); #expect(copy.seconds == 30); #expect(copy.fontSize == 16)
         let old = try JSONDecoder().decode(BubbleOptions.self, from: Data(#"{"anchor":"bottomRight"}"#.utf8))
         #expect(old.placement == .fixed && old.anchor == .bottomRight && old.followCorner == .topLeft && old.lineRevealOnArrival)
+        #expect(old.holdFocusWhileVisible && value.holdFocusWhileVisible)
         value.placement = .focusedElement; value.followCorner = .bottomRight; value.lineRevealOnArrival = false
+        value.holdFocusWhileVisible = false
         let updated = try JSONDecoder().decode(BubbleOptions.self, from: JSONEncoder().encode(value))
         #expect(updated.placement == .focusedElement && updated.followCorner == .bottomRight && !updated.lineRevealOnArrival)
-        #expect(updated.anchor == .topRight)
+        #expect(updated.anchor == .topRight && !updated.holdFocusWhileVisible)
     }
 }
