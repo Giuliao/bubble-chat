@@ -210,12 +210,25 @@ import ChatCore
             self.gate.record(at: self.now)
             self.budget.record(at: Date()); self.flushBudget()
             self.log.note("companion id=\(trace) requesting_agent signals=\(recent.count) patterns=\(patterns.count) cue=\(cue?.kind.rawValue ?? "title_only") title_included=\(hasTitle)")
+            // A request that never got a reply (busy, not ready, cold-start timeout, backend
+            // failure) did not interrupt anyone. Give its slot back so a slow backend cannot
+            // spend the whole day's quota without ever saying anything.
+            var failed = false
+            let refund: () -> Void = { [weak self] in
+                guard let self else { return }
+                self.budget.refund(at: Date()); self.flushBudget()
+                self.log.note("companion id=\(trace) budget_refunded")
+            }
             let accepted = self.advisor.request(prompt: prompt, trace: { [log = self.log] status in
                 log.note("agent source=companion id=\(trace) \(status)")
+                if ["timeout", "background_failed", "background_unavailable", "backend_not_ready", "busy"].contains(status) { failed = true }
             }, notifyOnCancel: true) { [weak self] text in
                 guard let self, let current = self.currentForeground(token: token, trace: trace) else { return }
                 self.finishAttempt()
-                guard let text else { return }
+                guard let text else {
+                    if failed { refund() }
+                    return
+                }
                 if hasTitle, self.contextRevision != requestRevision || current.app.processIdentifier != requestPID {
                     self.log.note("companion id=\(trace) discarded=title_context_changed"); return
                 }
@@ -226,7 +239,10 @@ import ChatCore
                 case let .line(line): self.emit(line, trace: trace)
                 }
             }
-            if !accepted { self.finishAttempt() }
+            if !accepted {
+                self.finishAttempt()
+                refund()
+            }
         }
     }
     private func finishAttempt() { attempt = nil; pending = nil }

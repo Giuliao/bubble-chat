@@ -164,11 +164,37 @@ import Testing
         #expect(chat.lines == transcript && chat.approval == nil)
     }
 
+    @Test func backgroundTimeoutStartsAfterThePromptIsQueued() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        _ = try Configuration.prepare(at: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let foreground = Fixture(), pending = BackgroundFixture()
+        let backend = AgentRegistration(id: "fixture", name: "Fixture", make: { _, _ in foreground }, background: { _, _, directory in
+            try FileManager.default.removeItem(at: directory)
+            return pending
+        })
+        let chat = ChatSession(root: root, registry: .init(backends: [backend], defaultID: backend.id))
+        defer { chat.close {} }
+        chat.connect(); try await wait { foreground.pending != nil }; foreground.accept()
+        let advisor = chat.backgroundAgent(timeout: 0.3, output: .shortLine)
+        defer { advisor.cancel() }
+        var received: [String?] = [], statuses: [String] = []
+        #expect(advisor.request(prompt: "慢启动", trace: { statuses.append($0) }) { received.append($0) })
+        // A cold CLI start slower than the reply timeout must not be cut off.
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(received.isEmpty)
+        pending.emit("prompt_queued")
+        try await wait { !received.isEmpty }
+        #expect(statuses.contains("prompt_queued") && received == [nil])
+    }
+
     private final class BackgroundFixture: BackgroundEngine {
         var prompt: String?, finish: ((String?) -> Void)?, cancelled = false
+        private var trace: ((String) -> Void)?
         func request(prompt: String, trace: @escaping (String) -> Void, notifyOnCancel: Bool, completion: @escaping (String?) -> Void) -> Bool {
-            self.prompt = prompt; finish = completion; return true
+            self.prompt = prompt; self.trace = trace; finish = completion; return true
         }
+        func emit(_ status: String) { trace?(status) }
         func cancel() { cancelled = true }
     }
 

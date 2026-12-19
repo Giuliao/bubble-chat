@@ -139,6 +139,13 @@ public struct CompanionBudget {
         if day != today { day = today; spent = 0 }
         spent += 1
     }
+    /// A request that timed out, failed to start, or was cancelled before producing a reply
+    /// did not interrupt anyone; give the slot back instead of letting a dead backend spend the
+    /// day's quota.
+    public mutating func refund(at date: Date = Date()) {
+        guard day == Self.day(date), spent > 0 else { return }
+        spent -= 1
+    }
 }
 
 extension CompanionBudget: Codable {

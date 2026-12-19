@@ -46,12 +46,25 @@ public final class BackgroundAgent {
             }
         }
         onCancel = notifyOnCancel ? { completion(nil) } : nil
-        let timer = DispatchWorkItem { [weak self] in if self?.token == id { trace("timeout"); finish(nil) } }
-        self.timer = timer
-        DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: timer)
+        // A cold CLI start can take most of the timeout on its own (18s observed for DSH), so the
+        // reply clock only starts once the engine reports the prompt was queued. Startup still
+        // gets its own watchdog so a hung process cannot hold the request forever.
+        let arm: (TimeInterval) -> Void = { [weak self] seconds in
+            guard let self, self.token == id else { return }
+            self.timer?.cancel()
+            let timer = DispatchWorkItem { [weak self] in if self?.token == id { trace("timeout"); finish(nil) } }
+            self.timer = timer
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: timer)
+        }
+        let replyTimeout = timeout
+        arm(max(replyTimeout, 30))
+        let traced: (String) -> Void = { status in
+            trace(status)
+            if status == "prompt_queued" { DispatchQueue.main.async { arm(replyTimeout) } }
+        }
         do {
             let engine = try make(); self.engine = engine
-            if !engine.request(prompt: prompt, trace: trace, notifyOnCancel: false, completion: finish) { finish(nil) }
+            if !engine.request(prompt: prompt, trace: traced, notifyOnCancel: false, completion: finish) { finish(nil) }
         } catch { trace("background_unavailable"); finish(nil) }
         return true
     }

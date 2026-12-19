@@ -68,6 +68,21 @@ struct CompanionTests {
         #expect(!budget.allows(options, at: late))
         #expect(budget.allowance(options, at: late) == 0)
     }
+    @Test func refundReturnsASlotWhenTheBackendNeverReplied() throws {
+        let calendar = Calendar.current
+        let date = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 15)))
+        var budget = CompanionBudget()
+        budget.record(at: date); budget.record(at: date)
+        #expect(budget.used == 2)
+        budget.refund(at: date)
+        #expect(budget.used == 1)
+        budget.refund(at: date); budget.refund(at: date)
+        #expect(budget.used == 0)
+        // A refund from another day must not touch today's tally.
+        budget.record(at: date)
+        budget.refund(at: date.addingTimeInterval(86_400))
+        #expect(budget.used == 1)
+    }
     @Test func keepsQuietBetweenComments() {
         var options = CompanionOptions(); options.enabled = true; options.quietMinutes = 5
         var gate = CompanionGate(); gate.record(at: 100)
