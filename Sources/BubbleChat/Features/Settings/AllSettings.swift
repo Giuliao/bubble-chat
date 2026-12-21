@@ -234,11 +234,11 @@ import ChatCore
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case theme = "外观", voice = "语音输入", appearance = "文字与颜色", placement = "位置与打字", timing = "显示时间", monitors = "主动提醒", companion = "随口聊", rss = "RSS 订阅", connection = "Agent 连接"
+    case shortcuts = "快捷键", theme = "外观", voice = "语音输入", appearance = "文字与颜色", placement = "位置与打字", timing = "显示时间", monitors = "主动提醒", companion = "随口聊", rss = "RSS 订阅", connection = "Agent 连接"
     var id: Self { self }
     var isBubble: Bool { self == .appearance || self == .placement || self == .timing }
     var icon: String {
-        switch self { case .theme: return "circle.lefthalf.filled"; case .voice: return "mic"; case .appearance: return "textformat"; case .placement: return "rectangle.3.group"; case .timing: return "timer"; case .monitors: return "bell.badge"; case .companion: return "sparkles"; case .rss: return "dot.radiowaves.left.and.right"; case .connection: return "terminal" }
+        switch self { case .shortcuts: return "keyboard"; case .theme: return "circle.lefthalf.filled"; case .voice: return "mic"; case .appearance: return "textformat"; case .placement: return "rectangle.3.group"; case .timing: return "timer"; case .monitors: return "bell.badge"; case .companion: return "sparkles"; case .rss: return "dot.radiowaves.left.and.right"; case .connection: return "terminal" }
     }
 }
 
@@ -256,6 +256,7 @@ struct AllSettings: View {
     let monitor: MonitorCoordinator
     let companion: Companion
     let voice: VoiceInput
+    let chatShortcut: ChatShortcutSettings
     let rssPage: () -> AnyView
     @ObservedObject var connection: ConnectionDraft
     @ObservedObject var chat: ChatSession
@@ -265,6 +266,8 @@ struct AllSettings: View {
             List(selection: Binding(get: { navigation.page }, set: { if let page = $0 { navigation.page = page } })) {
                 Section("通用") {
                     Label(SettingsPage.theme.rawValue, systemImage: SettingsPage.theme.icon).tag(SettingsPage.theme)
+                    Label(SettingsPage.shortcuts.rawValue, systemImage: SettingsPage.shortcuts.icon)
+                        .accessibilityIdentifier("settings.chatShortcut").tag(SettingsPage.shortcuts)
                     Label(SettingsPage.voice.rawValue, systemImage: SettingsPage.voice.icon).tag(SettingsPage.voice)
                 }
                 Section("桌面气泡") {
@@ -275,7 +278,7 @@ struct AllSettings: View {
                     }
                 }
                 Section("服务") {
-                    ForEach(SettingsPage.allCases.filter { !$0.isBubble && $0 != .theme && $0 != .voice }) { page in
+                    ForEach(SettingsPage.allCases.filter { !$0.isBubble && $0 != .theme && $0 != .shortcuts && $0 != .voice }) { page in
                         Label(page.rawValue, systemImage: page.icon).accessibilityIdentifier("settings.service.\(page.icon)").tag(page)
                     }
                 }
@@ -287,6 +290,7 @@ struct AllSettings: View {
                     Group {
                         switch page {
                         case .theme: themeSection
+                        case .shortcuts: ChatShortcutView(settings: chatShortcut)
                         case .voice: VoiceSettings(voice: voice)
                         case .appearance, .placement, .timing: BubbleSettings(page: page, prefs: prefs)
                         case .monitors: MonitorSettings(monitor: monitor, draft: coordinates)

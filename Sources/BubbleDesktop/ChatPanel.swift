@@ -25,7 +25,12 @@ import AppKit
         // Native resizing owns its cursor at the border even when a view provides one.
         // Handle resizing here so the pointer is the same over glass and across the edge.
         super.init(contentRect: ChatWindowSizing.clampedFrame(contentRect),
-                   styleMask: .borderless, backing: .buffered, defer: false)
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        // Take keyboard focus without activating the app and switching away from another app's Space.
+        isFloatingPanel = true
+        level = .floating
+        hidesOnDeactivate = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]
         delegate = self
         contentMinSize = ChatWindowSizing.minimum
     }
@@ -59,7 +64,23 @@ import AppKit
         super.setFrame(ChatWindowSizing.clampedFrame(frameRect), display: flag, animate: animateFlag)
     }
 
+    // A nonactivating panel can own keyboard focus while another app still owns the menu bar.
+    // Route only its own unmodified ⌘W, including when the composer is the first responder.
+    private func handlesClose(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, isVisible, attachedSheet == nil,
+              event.window === self || (event.window == nil && isKeyWindow),
+              event.modifierFlags.intersection([.command, .shift, .control, .option, .function]) == .command,
+              event.charactersIgnoringModifiers?.lowercased() == "w" else { return false }
+        performClose(nil)
+        return true
+    }
+
+    public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        handlesClose(event) || super.performKeyEquivalent(with: event)
+    }
+
     public override func sendEvent(_ event: NSEvent) {
+        if handlesClose(event) { return }
         if event.type == .leftMouseDragged, let drag = resizeDrag {
             let pointer = convertPoint(toScreen: event.locationInWindow)
             let delta = CGPoint(x: pointer.x - drag.pointer.x, y: pointer.y - drag.pointer.y)

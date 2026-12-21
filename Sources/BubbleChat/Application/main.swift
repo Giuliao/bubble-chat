@@ -59,6 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         },
         trace: { [log] event in log.note(event) }))
     lazy var voice = VoiceInput(chat: session, log: log, prefs: prefs)
+    private lazy var chatShortcut = ChatShortcutSettings(root: session.root, registrar: ChatHotKey { [weak self] in self?.show() })
+    private var openingChat: Task<Void, Never>?
     private var diskService: DiskCleanupService {
         #if BUBBLE_UI_TEST_HOST
         return DiskCleanupService(home: session.root)
@@ -187,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if preferencesWindow == nil {
             let connection = ConnectionDraft(chat: session)
             settingsConnection = connection
-            let view = AllSettings(prefs: prefs, monitor: monitors, companion: companion, voice: voice, rssPage: { [rss] in AnyView(RSSSettings(rss: rss)) }, connection: connection, chat: session,
+            let view = AllSettings(prefs: prefs, monitor: monitors, companion: companion, voice: voice, chatShortcut: chatShortcut, rssPage: { [rss] in AnyView(RSSSettings(rss: rss)) }, connection: connection, chat: session,
                                    preview: { [weak self] in self?.bubbles.preview() }, openFolder: { [weak self] in self?.openConfig() },
                                    openDiagnostics: { [weak self] in self?.openDiagnostics() })
             let host = NSHostingController(rootView: view)
@@ -262,12 +264,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         configureStatusMenu(actions)
 
-        let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-        let minimum = ChatWindowSizing.minimum
-        panel = ChatPanel(contentRect: NSRect(x: max(screen.minX, screen.maxX - minimum.width - 22), y: screen.minY + 22, width: minimum.width, height: minimum.height))
-        panel.isFloatingPanel = true; panel.level = .floating; panel.hidesOnDeactivate = false
+        panel = ChatPanel(contentRect: NSRect(origin: .zero, size: ChatWindowSizing.minimum))
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.isReleasedWhenClosed = false
-        panel.title = "Bubble Chat"; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.title = "Bubble Chat"; panel.setAccessibilityIdentifier("chat.window")
         let chatHost = NSHostingView(rootView: ChatOverlay(chat: session, activity: activity, prefs: prefs, composer: composer, didReveal: { [weak self] in self?.didReveal($0) }, rssHistory: { [rss] in AnyView(RSSHistoryView(rss: rss)) }, settings: { [weak self] in self?.settings() }, close: { [weak self] in self?.panel.performClose(nil) }))
         chatHost.sizingOptions = [] // ChatPanel owns the layout minimum, not the current page.
         panel.installContent(chatHost)
@@ -277,6 +276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             if !self.panel.isVisible { self.show() }
         }.store(in: &unreadObservers)
         watchUnread()
+        chatShortcut.start()
         // Do not activate or order the chat panel on screen during launch.
         #if BUBBLE_UI_TEST_HOST
         if ProcessInfo.processInfo.arguments.contains("--test-disk-review") { monitors.start() }
@@ -301,15 +301,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func show() {
+        guard !quitting, !(panel.isVisible && panel.isKeyWindow), openingChat == nil else { return }
+        openingChat = Task { [weak self] in
+            guard let self else { return }
+            let frame = await ChatWindowPlacement.openingFrame(size: panel.frame.size, excludingPanel: panel.windowNumber)
+            guard !Task.isCancelled else { return }
+            openingChat = nil
+            if let frame { panel.setFrame(frame, display: false) }
+            presentChat()
+        }
+    }
+
+    private func presentChat() {
         pendingReveal = !unread.entries.isEmpty
         composer.reveal = nil; composer.revealedKey = nil; composer.showingSessions = false
         composer.revealingUnread = pendingReveal; composer.pinsUnreadPosition = false
         composer.browsingFromGuide = false; composer.guideHover = nil
-        NSApp.activate(ignoringOtherApps: true); panel.alphaValue = 0; panel.makeKeyAndOrderFront(nil)
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+        panel.orderFrontRegardless(); panel.makeKeyAndOrderFront(nil)
         locateUnread()
-        NSAnimationContext.runAnimationGroup { context in context.duration = 0.15; panel.animator().alphaValue = 1 }
+        if !composer.showingActivity && !composer.showingRSS { composer.requestFocus() }
     }
-    @objc func toggle() { if panel.isVisible { panel.performClose(nil) } else { show() } }
+    @objc func toggle() {
+        if panel.isVisible || openingChat != nil {
+            openingChat?.cancel(); openingChat = nil; panel.performClose(nil)
+        } else { show() }
+    }
     private var closableKeyWindow: NSWindow? {
         guard let window = NSApp.keyWindow, window.isVisible, !window.isSheet, window.attachedSheet == nil,
               window === panel || window.styleMask.contains(.closable) else { return nil }
@@ -339,6 +356,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !quitting else { return .terminateLater }; quitting = true
         log.note("app stopping")
+        openingChat?.cancel(); chatShortcut.stop()
         voice.stop(); companion.stop(); monitors.stop(); rss.stop(); selectionReview.close()
         _ = settingsConnection?.applyEdits()
         settingsConnection?.cancelCodexLogin()

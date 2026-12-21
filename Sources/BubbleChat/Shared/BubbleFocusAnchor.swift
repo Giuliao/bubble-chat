@@ -86,7 +86,7 @@ import ChatCore
         inFlight = true
         let token = generation, useElement = placement == .focusedElement
         queue.async { [weak self] in
-            let result = Self.read(pid: pid, useElement: useElement)
+            let result = FocusedWindowGeometry.read(pid: pid, useElement: useElement)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.inFlight = false
@@ -102,8 +102,10 @@ import ChatCore
     func frame(primaryTop: CGFloat) -> CGRect? {
         ownFrame ?? quartzFrame.map { BubbleLayout.appKitFrame($0, primaryTop: primaryTop) }
     }
+}
 
-    private nonisolated static func read(pid: pid_t, useElement: Bool) -> CGRect? {
+enum FocusedWindowGeometry {
+    static func read(pid: pid_t, useElement: Bool) -> CGRect? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.10)
         guard let window = element(kAXFocusedWindowAttribute, in: app), let windowFrame = bounds(window) else { return nil }

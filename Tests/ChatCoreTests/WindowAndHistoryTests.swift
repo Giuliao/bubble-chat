@@ -118,6 +118,27 @@ struct WindowAndHistoryTests {
         }
     }
 
+    @MainActor @Test func commandWClosesKeyPanelWithoutDiscardingItsEditor() throws {
+        _ = NSApplication.shared
+        let panel = ChatPanel(contentRect: CGRect(origin: CGPoint(x: -32000, y: -32000), size: ChatWindowSizing.minimum))
+        let editor = ComposerField.makeTextView(text: "未发送的草稿")
+        panel.installContent(editor)
+        panel.orderFrontRegardless(); panel.makeKey()
+        defer { panel.orderOut(nil) }
+        #expect(panel.isVisible)
+        #expect(panel.canBecomeKey && panel.level == .floating && !panel.hidesOnDeactivate)
+        #expect(panel.makeFirstResponder(editor))
+        func press(_ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                                          windowNumber: panel.windowNumber, context: nil, characters: "w",
+                                          charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13))
+        }
+        _ = panel.performKeyEquivalent(with: try press([.command, .shift]))
+        #expect(panel.isVisible)
+        #expect(panel.performKeyEquivalent(with: try press(.command)))
+        #expect(!panel.isVisible && editor.window === panel && editor.string == "未发送的草稿")
+    }
+
     @MainActor @Test func panelRejectsUndersizedProgrammaticFrames() {
         _ = NSApplication.shared
         let minimum = ChatWindowSizing.minimum
