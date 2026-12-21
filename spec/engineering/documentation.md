@@ -26,16 +26,10 @@ npm --prefix spec run preview
 
 ## 站点图标
 
-站点导航栏和浏览器标签页使用同一枚 Bubble Chat 图标，由 macOS App 的原稿生成。如原稿更新，在仓库根目录刷新站点用的 64 × 64 PNG：
+站点导航栏和浏览器标签页固定使用冷色默认图标。两款原稿分别为 `Assets/BubbleArtwork.png`（冷色）和 `Assets/BubbleArtworkWarm.png`（暖色）。修改任一原稿后，在仓库根目录运行以下命令，同时刷新 SwiftPM 和打包 App 共用的两套多分辨率 ICNS，以及站点的 64 × 64 PNG：
 
 ```sh
-(
-  set -e
-  iconset=$(mktemp -d)
-  trap 'rm -rf "$iconset"' EXIT
-  swift scripts/render-icon.swift Assets/BubbleArtwork.png "$iconset"
-  cp "$iconset/icon_32x32@2x.png" spec/public/bubble-chat-icon.png
-)
+sh scripts/update-icons.sh
 ```
 
 ## GitHub Pages

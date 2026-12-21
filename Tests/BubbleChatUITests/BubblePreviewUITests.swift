@@ -2,6 +2,27 @@ import XCTest
 
 final class BubblePreviewUITests: XCTestCase {
     @MainActor
+    func testSwitchDockIconBothWays() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        defer { app.terminate() }
+        app.typeKey(",", modifierFlags: .command)
+        let settings = app.windows["settings.window"]
+        let cool = settings.buttons["settings.appIcon.cool"], warm = settings.buttons["settings.appIcon.warm"]
+        func expectSelected(_ button: XCUIElement) {
+            let selected = NSPredicate(format: "value == %@", "已选中")
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: button)], timeout: 5), .completed)
+        }
+        XCTAssertTrue(warm.waitForExistence(timeout: 5))
+        expectSelected(cool)
+        warm.click(); expectSelected(warm)
+        XCTAssertEqual(cool.value as? String, "未选中")
+        cool.click(); expectSelected(cool)
+        XCTAssertEqual(warm.value as? String, "未选中")
+    }
+
+    @MainActor
     func testPreviewFromPlacementSettingsShowsBubble() {
         continueAfterFailure = false
         let app = XCUIApplication()

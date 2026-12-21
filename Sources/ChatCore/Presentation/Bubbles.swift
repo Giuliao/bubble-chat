@@ -26,8 +26,11 @@ public enum AppTheme: String, Codable, CaseIterable {
     case system, light, dark
 }
 
+public enum AppIconStyle: String, Codable, CaseIterable { case cool, warm }
+
 public struct BubbleOptions: Codable, Equatable {
     public var theme: AppTheme = .system
+    public var appIcon: AppIconStyle = .cool
     public var lightAccent: BubbleColor?
     public var darkAccent: BubbleColor?
     public func accent(dark: Bool) -> BubbleColor {
@@ -67,6 +70,7 @@ public struct BubbleOptions: Codable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         theme = (try c.decodeIfPresent(String.self, forKey: .theme)).flatMap(AppTheme.init(rawValue:)) ?? .system
+        appIcon = (try? c.decode(AppIconStyle.self, forKey: .appIcon)) ?? .cool
         lightAccent = try? c.decodeIfPresent(BubbleColor.self, forKey: .lightAccent)
         darkAccent = try? c.decodeIfPresent(BubbleColor.self, forKey: .darkAccent)
         chatBackgroundOpacity = try c.decodeIfPresent(Double.self, forKey: .chatBackgroundOpacity)

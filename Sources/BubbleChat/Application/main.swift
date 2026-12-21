@@ -172,6 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var diagnosticsWindow: NSWindow?
     private var sessionProbe: AnyCancellable?
     private var themeSubscription: AnyCancellable?
+    private var iconSubscription: AnyCancellable?
 
     // This pasteboard belongs to the explicit OS Service invocation, not the general clipboard.
     @objc(reviewSelection:userData:error:)
@@ -228,16 +229,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
         }
         NSApp.setActivationPolicy(.regular)
-        // Finder uses CFBundleIconFile. Give the running Dock tile the actual artwork too,
-        // rather than relying on the icon cached for a previous build of the same bundle.
-        if let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") as? String,
-           let url = Bundle.main.url(forResource: name, withExtension: nil),
-           let icon = NSImage(contentsOf: url), icon.isValid {
-            NSApp.applicationIconImage = icon
+        // @Published replays the saved choice at launch as well as live changes. Never modify the signed app.
+        iconSubscription = prefs.$value.map(\.appIcon).removeDuplicates().sink { [log] style in
+            let icon = style.artwork
+            NSApp.applicationIconImage = icon ?? AppIconStyle.cool.artwork
             NSApp.dockTile.display()
-            log.note("app dock_icon=applied")
-        } else {
-            log.note("app dock_icon=bundle_icon_unavailable")
+            log.note(icon == nil ? "app dock_icon=bundle_icon_unavailable" : "app dock_icon=applied")
         }
         _ = bubbles
         let menu = NSMenu(), edit = NSMenu(title: "编辑"), editItem = NSMenuItem(title: "编辑", action: nil, keyEquivalent: "")

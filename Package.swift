@@ -21,7 +21,8 @@ let package = Package(
         .target(name: "VoiceFeature"),
         .target(name: "CompanionFeature"),
         .target(name: "MonitoringFeature"),
-        .executableTarget(name: "BubbleChat", dependencies: ["ChatCore", "BubbleDesktop", "RSSFeature", "VoiceFeature", "CompanionFeature", "MonitoringFeature"]),
+        .executableTarget(name: "BubbleChat", dependencies: ["ChatCore", "BubbleDesktop", "RSSFeature", "VoiceFeature", "CompanionFeature", "MonitoringFeature"],
+                          resources: [.process("Resources")]),
         .testTarget(name: "RSSFeatureTests", dependencies: ["RSSFeature"]),
         .testTarget(name: "ChatCoreTests", dependencies: ["ChatCore", "BubbleDesktop", "VoiceFeature", "CompanionFeature", "MonitoringFeature"]),
         .testTarget(name: "MonitorIntegrationTests", dependencies: ["BubbleChat", "MonitoringFeature", "ChatCore"])

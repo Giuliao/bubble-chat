@@ -318,6 +318,7 @@ struct AllSettings: View {
     private var themeSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             themePicker
+            AppIconPicker(selection: $prefs.value.appIcon)
             SettingsCard("强调色", symbol: "paintpalette") {
                 accentPicker("浅色模式", dark: false, value: $prefs.value.lightAccent)
                 accentPicker("深色模式", dark: true, value: $prefs.value.darkAccent)
