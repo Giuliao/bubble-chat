@@ -2,6 +2,12 @@ import Foundation
 import ChatCore
 import RSSFeature
 
+extension BubbleFeed {
+    mutating func enqueueRSSDigest(_ digest: RSSDigest, now: TimeInterval) {
+        update(digest.id, text: digest.bubble, final: true, now: now)
+    }
+}
+
 /// Composition adapter: translates RSS ports without exposing backend selection to the feature.
 @MainActor final class RSSIntegration {
     private let chat: ChatSession

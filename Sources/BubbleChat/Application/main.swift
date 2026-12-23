@@ -54,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard let self, !self.quitting else { return }
             self.recordActivity(digest.summary, source: .rss, at: deliveredAt, id: digest.id, sessionName: target)
             if showBubble, gate.allows(), self.session.currentSessionFile?.lastPathComponent == target {
-                self.bubbles.showMonitorAlert(digest.bubble, trace: digest.id.uuidString)
+                self.bubbles.showRSSDigest(digest)
             }
         },
         trace: { [log] event in log.note(event) }))

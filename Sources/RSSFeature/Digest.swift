@@ -8,12 +8,8 @@ public struct RSSDigest: Identifiable, Codable, Sendable {
     public let highlights: [Int] // one-based indexes into the stored batch
 
     public var bubble: String {
-        let overview = summary.split(separator: "\n").first.map { String($0.prefix(70)) } ?? ""
-        let titles = highlights.enumerated().compactMap { index, article -> String? in
-            guard article > 0, article <= articles.count else { return nil }
-            return "\(index + 1). \(String(articles[article - 1].title.prefix(34)))"
-        }.joined(separator: "\n")
-        return "RSS · \(articles.count) 条更新\n" + overview + "\n" + titles
+        // Use the delivered summary verbatim, apart from paragraph breaks for the desktop queue.
+        "RSS · \(articles.count) 条更新\n" + summary.replacingOccurrences(of: "\n", with: "\n\n")
     }
 }
 

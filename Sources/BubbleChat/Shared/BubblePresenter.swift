@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import ChatCore
 import BubbleDesktop
+import RSSFeature
 
 @MainActor
 final class BubblePreferences: ObservableObject {
@@ -106,9 +107,16 @@ final class BubblePresenter {
             }.store(in: &tokens)
     }
     private var noScreenReported = Set<UUID>()
+    func showRSSDigest(_ digest: RSSDigest) {
+        feed.enqueueRSSDigest(digest, now: clock)
+        traceAndWake(id: digest.id, trace: digest.id.uuidString)
+    }
     func showMonitorAlert(_ text: String, trace: String? = nil) {
         let id = UUID()
         feed.update(id, text: text, final: true, now: clock, instant: true)
+        traceAndWake(id: id, trace: trace)
+    }
+    private func traceAndWake(id: UUID, trace: String?) {
         if let trace {
             if feed.contains(id) { traced[id] = trace; log.note("bubble id=\(trace) queued") }
             else { log.note("bubble id=\(trace) ignored_empty") }

@@ -25,6 +25,6 @@ let package = Package(
                           resources: [.process("Resources")]),
         .testTarget(name: "RSSFeatureTests", dependencies: ["RSSFeature"]),
         .testTarget(name: "ChatCoreTests", dependencies: ["ChatCore", "BubbleDesktop", "VoiceFeature", "CompanionFeature", "MonitoringFeature"]),
-        .testTarget(name: "MonitorIntegrationTests", dependencies: ["BubbleChat", "MonitoringFeature", "ChatCore"])
+        .testTarget(name: "MonitorIntegrationTests", dependencies: ["BubbleChat", "MonitoringFeature", "ChatCore", "RSSFeature"])
     ]
 )
