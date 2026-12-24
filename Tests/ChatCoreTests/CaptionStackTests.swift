@@ -69,6 +69,22 @@ struct CaptionStackTests {
         #expect((pixel(glass, in: stack, at: CGPoint(x: glassPlate.midX, y: glassPlate.maxY - 3))?.alphaComponent ?? -1) == 0)
     }
 
+    @MainActor @Test func glassStrengthUpdatesOnlyTheMaterialMask() throws {
+        let glass = FrostedBackdrop()
+        glass.alphaValue = 0.6 // An already fading bubble.
+        for strength in [1.0, 0.25, 0.0, 0.8] {
+            glass.configure(cornerRadius: 8, strength: strength)
+            let image = try #require(glass.maskImage)
+            let data = try #require(image.tiffRepresentation)
+            let mask = try #require(NSBitmapImageRep(data: data))
+            let center = try #require(mask.colorAt(x: mask.pixelsWide / 2, y: mask.pixelsHigh / 2))
+            let corner = try #require(mask.colorAt(x: 0, y: 0))
+            #expect(abs(center.alphaComponent - strength) < 0.01)
+            #expect(corner.alphaComponent == 0)
+            #expect(glass.alphaValue == 0.6)
+        }
+    }
+
     @MainActor private func pixel(_ rep: NSBitmapImageRep, in view: NSView, at point: CGPoint) -> NSColor? {
         // NSBitmapImageRep starts at the top, like CaptionStack's local coordinates.
         let x = Int(point.x * CGFloat(rep.pixelsWide) / view.bounds.width)

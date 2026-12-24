@@ -23,6 +23,43 @@ final class BubblePreviewUITests: XCTestCase {
     }
 
     @MainActor
+    func testGlassStrengthCanBeChangedAndResetIndependently() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        defer { app.terminate() }
+        app.activate()
+        app.typeKey(",", modifierFlags: .command)
+        let window = app.windows["settings.window"]
+        let chat = window.sliders["settings.chat.blur"], bubble = window.sliders["settings.bubble.blur"]
+        let chatGlass = window.checkBoxes["settings.chat.glass"], bubbleGlass = window.checkBoxes["settings.bubble.glass"]
+        let resetChat = window.buttons["恢复聊天毛玻璃模糊度默认值"], resetBubble = window.buttons["恢复气泡毛玻璃模糊度默认值"]
+        func expectEnabled(_ enabled: Bool, _ control: XCUIElement) {
+            let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == %@", NSNumber(value: enabled)), object: control)
+            XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 5), .completed)
+        }
+        XCTAssertTrue(chatGlass.waitForExistence(timeout: 5))
+        XCTAssertFalse(chat.exists)
+        let appearance = window.scrollViews.containing(.checkBox, identifier: "settings.chat.glass").firstMatch
+        appearance.scroll(byDeltaX: 0, deltaY: -appearance.frame.height * 2)
+        chatGlass.click()
+        XCTAssertTrue(chat.waitForExistence(timeout: 5))
+        chat.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).click()
+        expectEnabled(true, resetChat)
+        XCTAssertFalse(bubble.exists)
+        bubbleGlass.click()
+        XCTAssertTrue(bubble.waitForExistence(timeout: 5))
+        expectEnabled(false, resetBubble)
+        bubble.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).click()
+        expectEnabled(true, resetBubble)
+        chatGlass.click(); chatGlass.click()
+        XCTAssertTrue(chat.waitForExistence(timeout: 5))
+        expectEnabled(true, resetChat)
+        resetChat.click(); expectEnabled(false, resetChat)
+        expectEnabled(true, resetBubble)
+    }
+
+    @MainActor
     func testPreviewFromPlacementSettingsShowsBubble() {
         continueAfterFailure = false
         let app = XCUIApplication()

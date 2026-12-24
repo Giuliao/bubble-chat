@@ -41,6 +41,9 @@ public struct BubbleOptions: Codable, Equatable {
     public var bubbleBackgroundOpacity: Double?
     public var chatFrostedGlass = false
     public var bubbleFrostedGlass = false
+    public static let defaultBlurStrength = 1.0 // Full native material, as in older preferences.
+    public var chatBlurStrength = defaultBlurStrength
+    public var bubbleBlurStrength = defaultBlurStrength
     public var anchor: BubbleAnchor = .topLeft
     public var flow: BubbleFlow = .downward
     public var placement: BubblePlacement = .fixed
@@ -77,6 +80,8 @@ public struct BubbleOptions: Codable, Equatable {
         bubbleBackgroundOpacity = try c.decodeIfPresent(Double.self, forKey: .bubbleBackgroundOpacity)
         chatFrostedGlass = try c.decodeIfPresent(Bool.self, forKey: .chatFrostedGlass) ?? false
         bubbleFrostedGlass = try c.decodeIfPresent(Bool.self, forKey: .bubbleFrostedGlass) ?? false
+        chatBlurStrength = try c.decodeIfPresent(Double.self, forKey: .chatBlurStrength) ?? Self.defaultBlurStrength
+        bubbleBlurStrength = try c.decodeIfPresent(Double.self, forKey: .bubbleBlurStrength) ?? Self.defaultBlurStrength
         anchor = try c.decodeIfPresent(BubbleAnchor.self, forKey: .anchor) ?? anchor
         flow = try c.decodeIfPresent(BubbleFlow.self, forKey: .flow) ?? flow
         placement = try c.decodeIfPresent(BubblePlacement.self, forKey: .placement) ?? placement
@@ -107,6 +112,11 @@ public struct BubbleOptions: Codable, Equatable {
         return chatBackgroundOpacity.map { Self.clamp($0, to: Self.backgroundOpacityRange, fallback: fallback) } ?? fallback
     }
 
+    public func effectiveChatBlurStrength(dark: Bool, reduceTransparency: Bool = false) -> Double {
+        guard chatFrostedGlass, chatOpacity(dark: dark, reduceTransparency: reduceTransparency) < 1 else { return 0 }
+        return Self.clamp(chatBlurStrength, to: 0...1, fallback: Self.defaultBlurStrength)
+    }
+
     /// Apply appearance to a drawing snapshot without overwriting the saved colors or opacity.
     public func forDisplay(systemDark: Bool, reduceTransparency: Bool = false) -> Self {
         var copy = normalized
@@ -117,7 +127,7 @@ public struct BubbleOptions: Codable, Equatable {
         }
         let fallback = copy.bubbleFrostedGlass && !copy.customBubbleColors ? 0.35 : copy.bezelColor.alpha
         copy.bezelColor.alpha = reduceTransparency ? 1 : (copy.bubbleBackgroundOpacity ?? fallback)
-        copy.bubbleFrostedGlass = copy.bubbleFrostedGlass && !reduceTransparency && copy.bezelColor.alpha < 1
+        copy.bubbleFrostedGlass = copy.bubbleFrostedGlass && copy.bubbleBlurStrength > 0 && copy.bezelColor.alpha < 1
         return copy
     }
 
@@ -131,6 +141,8 @@ public struct BubbleOptions: Codable, Equatable {
         copy.maxTextWidth = maxTextWidth.map { Self.clamp($0, to: Self.textWidthRange, fallback: Self.defaultCustomTextWidth) }
         copy.chatBackgroundOpacity = chatBackgroundOpacity.flatMap { $0.isFinite ? Self.clamp($0, to: Self.backgroundOpacityRange, fallback: 1) : nil }
         copy.bubbleBackgroundOpacity = bubbleBackgroundOpacity.flatMap { $0.isFinite ? Self.clamp($0, to: Self.backgroundOpacityRange, fallback: 1) : nil }
+        copy.chatBlurStrength = Self.clamp(chatBlurStrength, to: 0...1, fallback: Self.defaultBlurStrength)
+        copy.bubbleBlurStrength = Self.clamp(bubbleBlurStrength, to: 0...1, fallback: Self.defaultBlurStrength)
         copy.lightAccent = lightAccent?.normalized; copy.darkAccent = darkAccent?.normalized
         copy.bezelColor = bezelColor.normalized; copy.textColor = textColor.normalized
         return copy

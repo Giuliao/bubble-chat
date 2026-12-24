@@ -4,13 +4,6 @@ import UniformTypeIdentifiers
 import ChatCore
 import BubbleDesktop
 
-private struct ChatGlass: NSViewRepresentable {
-    func makeNSView(context: Context) -> FrostedBackdrop {
-        let effect = FrostedBackdrop(); effect.roundCorners(18); return effect
-    }
-    func updateNSView(_ view: FrostedBackdrop, context: Context) {}
-}
-
 private enum ChatStatusIndicator {
     static func color(for phase: ChatSession.Phase) -> Color {
         switch phase {
@@ -307,8 +300,9 @@ struct ChatOverlay: View {
         .tint(accent)
         .background {
             ZStack {
-                if prefs.value.chatFrostedGlass && !reduceTransparency && backgroundOpacity < 1 {
-                    ChatGlass().allowsHitTesting(false).accessibilityHidden(true)
+                let strength = prefs.value.effectiveChatBlurStrength(dark: scheme == .dark, reduceTransparency: reduceTransparency)
+                if strength > 0 {
+                    FrostedBackground(cornerRadius: 18, strength: strength).allowsHitTesting(false).accessibilityHidden(true)
                 }
                 RoundedRectangle(cornerRadius: 18).fill(panelColor.opacity(backgroundOpacity))
             }

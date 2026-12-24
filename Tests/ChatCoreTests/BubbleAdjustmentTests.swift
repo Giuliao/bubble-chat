@@ -92,6 +92,42 @@ struct BubbleAdjustmentTests {
         options.chatBackgroundOpacity = -0.5
         #expect(options.normalized.chatBackgroundOpacity == 0)
     }
+    @Test func blurStrengthIsIndependentOfTintAndSurvivesTemporaryOverrides() throws {
+        let legacy = Data(#"{"chatFrostedGlass":true,"bubbleFrostedGlass":true}"#.utf8)
+        var options = try JSONDecoder().decode(BubbleOptions.self, from: legacy)
+        #expect(options.effectiveChatBlurStrength(dark: false) == 1)
+        #expect(options.forDisplay(systemDark: true).bubbleBlurStrength == 1)
+        options.chatBlurStrength = 0.24; options.bubbleBlurStrength = 0.71
+        options.chatBackgroundOpacity = 0; options.bubbleBackgroundOpacity = 0
+        options = try JSONDecoder().decode(BubbleOptions.self, from: JSONEncoder().encode(options))
+        for dark in [false, true] {
+            #expect(options.effectiveChatBlurStrength(dark: dark) == 0.24)
+            let visible = options.forDisplay(systemDark: dark)
+            #expect(visible.bubbleBlurStrength == 0.71 && visible.bezelColor.alpha == 0)
+            #expect(options.effectiveChatBlurStrength(dark: dark, reduceTransparency: true) == 0)
+            #expect(!options.forDisplay(systemDark: dark, reduceTransparency: true).bubbleFrostedGlass)
+        }
+        options.chatFrostedGlass = false; options.bubbleFrostedGlass = false
+        #expect(options.effectiveChatBlurStrength(dark: false) == 0)
+        #expect(!options.forDisplay(systemDark: false).bubbleFrostedGlass)
+        options.chatFrostedGlass = true; options.bubbleFrostedGlass = true
+        options.chatBackgroundOpacity = 1; options.bubbleBackgroundOpacity = 1
+        #expect(options.effectiveChatBlurStrength(dark: false) == 0)
+        #expect(!options.forDisplay(systemDark: false).bubbleFrostedGlass)
+        #expect(options.chatBlurStrength == 0.24 && options.bubbleBlurStrength == 0.71)
+        options.bubbleBackgroundOpacity = 0.36; options.bubbleBlurStrength = 0
+        let clear = options.forDisplay(systemDark: false)
+        #expect(!clear.bubbleFrostedGlass && clear.bezelColor.alpha == 0.36)
+    }
+
+    @Test func blurStrengthClampsMalformedLevels() {
+        var options = BubbleOptions()
+        options.chatBlurStrength = 2; options.bubbleBlurStrength = -1
+        #expect(options.normalized.chatBlurStrength == 1 && options.normalized.bubbleBlurStrength == 0)
+        options.chatBlurStrength = .infinity; options.bubbleBlurStrength = .nan
+        #expect(options.normalized.chatBlurStrength == 1 && options.normalized.bubbleBlurStrength == 1)
+    }
+
     @Test func delayStartsAfterTypingAndSurvivesLingerExpiry() {
         var f = BubbleFeed(); f.update(UUID(), text: "甲乙丙\n\n丁", final: true, now: 0)
         func tick(_ time: Double) { f.advance(now: time, seconds: 1, rate: 8, paragraphDelay: 3) }

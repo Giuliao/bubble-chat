@@ -198,20 +198,14 @@ private struct VoiceSurface: ViewModifier {
         return content.foregroundStyle(Color(nsColor: display.textColor.native))
             .background {
                 ZStack {
-                    if display.bubbleFrostedGlass { VoiceGlass(radius: radius).accessibilityHidden(true) }
+                    if display.bubbleFrostedGlass {
+                        FrostedBackground(cornerRadius: radius, strength: display.bubbleBlurStrength).accessibilityHidden(true)
+                    }
                     shape.fill(Color(nsColor: display.bezelColor.native))
                 }.allowsHitTesting(false)
             }
             .overlay(shape.strokeBorder(Color(nsColor: display.textColor.native).opacity(0.19), lineWidth: 1).allowsHitTesting(false))
     }
-}
-
-private struct VoiceGlass: NSViewRepresentable {
-    let radius: CGFloat
-    func makeNSView(context: Context) -> FrostedBackdrop {
-        let glass = FrostedBackdrop(); glass.roundCorners(radius); return glass
-    }
-    func updateNSView(_ view: FrostedBackdrop, context: Context) { view.roundCorners(radius) }
 }
 
 private struct VoiceCard: View {

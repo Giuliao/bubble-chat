@@ -327,11 +327,19 @@ struct AllSettings: View {
             }
             SettingsCard("聊天窗口背景", symbol: "macwindow") {
                 Toggle("毛玻璃", isOn: $prefs.value.chatFrostedGlass)
+                    .accessibilityIdentifier("settings.chat.glass")
+                if prefs.value.chatFrostedGlass {
+                    blurSlider("聊天毛玻璃模糊度", value: $prefs.value.chatBlurStrength, id: "settings.chat.blur")
+                }
                 opacitySlider("聊天背景不透明度", value: $prefs.value.chatBackgroundOpacity,
                               fallback: prefs.value.chatOpacity(dark: colorScheme == .dark))
             }
             SettingsCard("桌面气泡背景", symbol: "circle.dotted") {
                 Toggle("毛玻璃", isOn: $prefs.value.bubbleFrostedGlass)
+                    .accessibilityIdentifier("settings.bubble.glass")
+                if prefs.value.bubbleFrostedGlass {
+                    blurSlider("气泡毛玻璃模糊度", value: $prefs.value.bubbleBlurStrength, id: "settings.bubble.blur")
+                }
                 opacitySlider("气泡背景不透明度", value: $prefs.value.bubbleBackgroundOpacity,
                               fallback: prefs.value.forDisplay(systemDark: colorScheme == .dark).bezelColor.alpha)
             }
@@ -339,7 +347,7 @@ struct AllSettings: View {
                 Text("macOS 已开启「减少透明度」。背景暂以纯色显示，仍可调整并保存效果。")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
-                Text("数值越低，底色越淡；100% 为纯色。开启毛玻璃时，0% 仍保留磨砂效果。文字不受影响。")
+                Text("模糊度越高，背后的内容越模糊；调到 0% 时不模糊。不透明度只控制底色，100% 时完全遮住背景。两项都不影响文字。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -359,15 +367,27 @@ struct AllSettings: View {
     }
     private func opacitySlider(_ title: String, value: Binding<Double?>, fallback: Double) -> some View {
         let level = Binding(get: { value.wrappedValue ?? fallback }, set: { value.wrappedValue = $0 })
+        return percentageSlider(title, level: level, id: nil, isDefault: value.wrappedValue == nil) { value.wrappedValue = nil }
+    }
+
+    private func blurSlider(_ title: String, value: Binding<Double>, id: String) -> some View {
+        percentageSlider(title, level: value, id: id, isDefault: value.wrappedValue == BubbleOptions.defaultBlurStrength) {
+            value.wrappedValue = BubbleOptions.defaultBlurStrength
+        }
+    }
+
+    private func percentageSlider(_ title: String, level: Binding<Double>, id: String?, isDefault: Bool,
+                                  reset: @escaping () -> Void) -> some View {
         let percent = level.wrappedValue.formatted(.percent.precision(.fractionLength(0)))
         return VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.callout)
             HStack {
-                Slider(value: level, in: BubbleOptions.backgroundOpacityRange, step: 0.01)
+                Slider(value: level, in: 0...1, step: 0.01)
                     .accessibilityLabel(title).accessibilityValue(percent)
+                    .accessibilityIdentifier(id ?? title)
                 Text(percent).monospacedDigit().foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
-                Button("默认") { value.wrappedValue = nil }
-                    .disabled(value.wrappedValue == nil).accessibilityLabel("恢复\(title)默认值")
+                Button("默认", action: reset)
+                    .disabled(isDefault).accessibilityLabel("恢复\(title)默认值")
             }
         }
     }

@@ -48,8 +48,8 @@ private final class CaptionPanel: NSPanel {
         surface.addSubview(stack)
     }
 
-    func updateGlass(enabled: Bool) {
-        let rows = enabled ? stack.backdrops : []
+    func updateGlass(strength: Double) {
+        let rows = strength > 0 ? stack.backdrops : []
         while glassViews.count < rows.count {
             let glass = FrostedBackdrop()
             surface.addSubview(glass, positioned: .below, relativeTo: stack)
@@ -62,7 +62,7 @@ private final class CaptionPanel: NSPanel {
             }
             let row = rows[index]
             if glass.frame != row.frame { glass.frame = row.frame }
-            glass.roundCorners(row.radius)
+            glass.configure(cornerRadius: row.radius, strength: strength)
             if glass.alphaValue != row.opacity { glass.alphaValue = row.opacity }
             if glass.isHidden { glass.isHidden = false }
         }
@@ -153,7 +153,7 @@ final class BubblePresenter {
         }
         guard feed.hasWork else {
             focusAnchor.reset()
-            timer?.invalidate(); timer = nil; panel.updateGlass(enabled: false); panel.orderOut(nil); return
+            timer?.invalidate(); timer = nil; panel.updateGlass(strength: 0); panel.orderOut(nil); return
         }
         let screens = NSScreen.screens
         guard let primary = screens.first else {
@@ -176,7 +176,7 @@ final class BubblePresenter {
                                        rippleTime: useRipple ? now : nil, rippleAccent: display.accent(dark: themeIsDark),
                                        target: target, revealTime: opt.lineRevealOnArrival && !reduceMotion ? now : nil)
         if panel.frame != frame { panel.setFrame(frame, display: false, animate: false) }
-        panel.updateGlass(enabled: display.bubbleFrostedGlass)
+        panel.updateGlass(strength: display.bubbleFrostedGlass ? display.bubbleBlurStrength : 0)
         if !panel.isVisible { panel.orderFrontRegardless() }
         if panel.isVisible && !traced.isEmpty {
             for item in feed.visible {

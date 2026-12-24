@@ -210,7 +210,7 @@ import ChatCore
         let bezel = o.bezelColor
         let luminance = 0.2126 * bezel.red + 0.7152 * bezel.green + 0.0722 * bezel.blue
         let strength = luminance > 0.5 ? 0.28 : 0.38
-        shadowOpacity = strength * (o.bubbleFrostedGlass ? 1 : min(1, bezel.alpha * 2))
+        shadowOpacity = strength * max(o.bubbleFrostedGlass ? o.bubbleBlurStrength : 0, min(1, bezel.alpha * 2))
         let padding = max(shadowOpacity > 0 ? Self.shadowPadding : 0,
                           rippleTime == nil ? 0 : BubbleArrival.padding)
         let box = contentBox.insetBy(dx: -padding, dy: -padding)
