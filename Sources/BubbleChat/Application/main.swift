@@ -1,4 +1,5 @@
 import AppKit
+import AppUpdateFeature
 import Combine
 import SwiftUI
 import ChatCore
@@ -39,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     lazy var bubbles = BubblePresenter(prefs: prefs, session: session, log: log)
     lazy var activity = ActivityHistory(root: session.root)
     private lazy var unread = UnreadMessages(root: session.root)
+    private lazy var updates = AppUpdates()
     private let composer = Composer()
     private var unreadObservers = Set<AnyCancellable>()
     private var pendingReveal = false
@@ -190,7 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if preferencesWindow == nil {
             let connection = ConnectionDraft(chat: session)
             settingsConnection = connection
-            let view = AllSettings(prefs: prefs, monitor: monitors, companion: companion, voice: voice, chatShortcut: chatShortcut, rssPage: { [rss] in AnyView(RSSSettings(rss: rss)) }, connection: connection, chat: session,
+            let view = AllSettings(prefs: prefs, updates: updates, monitor: monitors, companion: companion, voice: voice, chatShortcut: chatShortcut, rssPage: { [rss] in AnyView(RSSSettings(rss: rss)) }, connection: connection, chat: session,
                                    preview: { [weak self] in self?.bubbles.preview() }, openFolder: { [weak self] in self?.openConfig() },
                                    openDiagnostics: { [weak self] in self?.openDiagnostics() })
             let host = NSHostingController(rootView: view)
@@ -278,6 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         #if BUBBLE_UI_TEST_HOST
         if ProcessInfo.processInfo.arguments.contains("--test-disk-review") { monitors.start() }
         #else
+        _ = updates // Start the persisted update schedule even if Settings is never opened.
         session.connect(); monitors.start(); companion.start(); voice.start(); rss.start()
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()

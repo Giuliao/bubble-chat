@@ -6,7 +6,7 @@ targets:
     sources: [Sources/BubbleChat]
     dependencies:
       - package: BubbleChatPackage
-        products: [ChatCore, BubbleDesktop, RSSFeature, VoiceFeature, CompanionFeature, MonitoringFeature]
+        products: [ChatCore, BubbleDesktop, RSSFeature, VoiceFeature, CompanionFeature, MonitoringFeature, AppUpdateFeature]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.bubble-chat.ui-test-host

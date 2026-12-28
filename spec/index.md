@@ -20,4 +20,5 @@ Bubble Chat 是 macOS 原生桌面聊天应用。离开聊天窗口后，新回�
 ## 开发与运维
 
 - [Agent 连接与共同约定](./agents/index.md)：CLI 自动发现、会话接续、权限、Pi／Codex／DSH／MCode 的差异。
+- [软件更新](./engineering/testing.md#软件更新)：自动更新开关、手动检查和安装行为。
 - [工程结构](./engineering/architecture.md) · [测试与构建](./engineering/testing.md) · [本地数据与诊断](./engineering/diagnostics.md) · [文档维护与发布](./engineering/documentation.md)
