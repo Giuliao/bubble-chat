@@ -4,6 +4,8 @@ import Foundation
 public struct BubbleText: Equatable {
     public struct Style: Equatable {
         public fileprivate(set) var headingLevel: Int?
+        public fileprivate(set) var listMarker = false
+        public fileprivate(set) var lead = false
         public fileprivate(set) var bold = false
         public fileprivate(set) var italic = false
         public fileprivate(set) var code = false
@@ -142,7 +144,10 @@ public struct BubbleText: Equatable {
                 if quoteDepth > 0 { append(String(repeating: "│ ", count: quoteDepth)) }
                 if let item = listItems.first {
                     let indent = String(repeating: "  ", count: listItems.count - 1)
-                    if seenListItems.insert(item.id).inserted { append(indent + (ordered ? "\(item.ordinal). " : "• ")) }
+                    if seenListItems.insert(item.id).inserted {
+                        var marker = Style(); marker.listMarker = true
+                        append(indent + (ordered ? "\(item.ordinal). " : "• "), marker)
+                    }
                     else { append(indent + "  ") }
                 }
             }
@@ -153,6 +158,19 @@ public struct BubbleText: Equatable {
                 text.removeLast() // Foundation supplies one extra terminating newline per code block.
             }
             append(text, style)
+        }
+        // Only promote a complete sentence explicitly emphasized by the author, never an ordinary opener.
+        if out.count > 1, out[0].style.bold, !out[0].style.code, out[0].style.headingLevel == nil,
+           out[0].text.count <= 48, let end = out[0].text.last, "。！？.!?".contains(end),
+           !out[1].style.bold {
+            var lead = out[0].style; lead.lead = true
+            out[0] = Run(text: out[0].text, style: lead)
+            if !out[1].text.hasPrefix("\n") {
+                let following = out[1]
+                let body = String(following.text.drop(while: { $0 == " " || $0 == "\t" }))
+                out.replaceSubrange(1...1, with: [Run(text: "\n", style: Style())]
+                    + (body.isEmpty ? [] : [Run(text: body, style: following.style)]))
+            }
         }
         return Self(runs: out)
     }

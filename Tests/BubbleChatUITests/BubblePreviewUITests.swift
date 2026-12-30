@@ -85,6 +85,18 @@ final class BubblePreviewUITests: XCTestCase {
     }
 
     @MainActor
+    func testMarkdownSampleStillOpensItsOwnPreview() {
+        let app = XCUIApplication()
+        app.launch(); defer { app.terminate() }
+        app.typeKey(",", modifierFlags: .command)
+        let settings = app.windows["settings.window"]
+        let markdown = settings.buttons["settings.bubble.previewMarkdown"]
+        XCTAssertTrue(markdown.waitForExistence(timeout: 5))
+        markdown.click()
+        XCTAssertTrue(app.windows["bubble.preview.panel"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testFollowCornerIsAvailableForBothFollowModes() {
         continueAfterFailure = false
         let app = XCUIApplication()

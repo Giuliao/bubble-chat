@@ -68,6 +68,7 @@ import ChatCore
         let rendered: NSAttributedString
         let attributed: NSAttributedString
         let table: TableLayout?
+        let textLayout: CaptionTextLayout?
         let size: CGSize
     }
     private var cache = [BubbleFeed.Key: Measurement]()
@@ -103,7 +104,10 @@ import ChatCore
             return NSAttributedString(string: content.string, attributes: base)
         }
         let result = NSMutableAttributedString()
+        var headings: [Int] = [], markers: [NSRange] = []
         for run in content.runs {
+            if run.style.headingLevel != nil || run.style.lead { headings.append(result.length) }
+            if run.style.listMarker { markers.append(NSRange(location: result.length, length: run.text.utf16.count)) }
             let style = run.style
             let scale: CGFloat = style.headingLevel.map { $0 == 1 ? 1.25 : ($0 == 2 ? 1.15 : 1.06) } ?? 1
             let size = fontSize * scale
@@ -116,6 +120,21 @@ import ChatCore
             if style.link { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
             if style.strike { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             result.append(NSAttributedString(string: run.text, attributes: attributes))
+        }
+        let string = result.string as NSString
+        for start in Set(headings.map { string.paragraphRange(for: NSRange(location: $0, length: 0)).location }) {
+            let range = string.paragraphRange(for: NSRange(location: start, length: 0))
+            guard NSMaxRange(range) < result.length else { continue }
+            let style = NSMutableParagraphStyle(); style.lineSpacing = lineSpacing
+            style.paragraphSpacing = fontSize * 0.22
+            result.addAttribute(.paragraphStyle, value: style, range: range)
+        }
+        for marker in markers {
+            let range = string.paragraphRange(for: marker)
+            let prefix = NSRange(location: range.location, length: NSMaxRange(marker) - range.location)
+            let style = NSMutableParagraphStyle(); style.lineSpacing = lineSpacing
+            style.headIndent = result.attributedSubstring(from: prefix).size().width
+            result.addAttribute(.paragraphStyle, value: style, range: range)
         }
         return result
     }
@@ -180,11 +199,24 @@ import ChatCore
                     if let previous, previous.content == item.content, previous.typography == typography, let layout = previous.table { return layout }
                     return Self.layoutTable($0, text: rendered, width: available)
                 }
+                let layout: CaptionTextLayout?
+                if table == nil, !item.content.runs.isEmpty {
+                    if let previous, previous.content == item.content, previous.typography == typography {
+                        layout = previous.textLayout
+                    } else {
+                        let prose = !rendered.string.contains(where: \.isNewline)
+                            && !item.content.runs.allSatisfy(\.style.code)
+                            && !item.content.runs.contains { $0.style.listMarker || $0.style.headingLevel != nil }
+                        layout = CaptionTextLayout(rendered, limit: available, balanceProse: prose)
+                    }
+                } else { layout = nil }
                 let inner: CGSize
                 if let table {
                     let lastVisible = table.rows.last { $0.first.map { $0.range.location < attributed.length } ?? false }
                     let openingHeight = item.revealsWithLine ? (table.rows.first?.first?.frame.height ?? 0) : 0
                     inner = CGSize(width: table.size.width, height: lastVisible?.first?.frame.maxY ?? openingHeight)
+                } else if let layout {
+                    inner = CGSize(width: layout.width, height: layout.height(revealing: attributed.length))
                 } else {
                     let sample = attributed.length == 0 && item.revealsWithLine && rendered.length > 0
                         ? rendered.attributedSubstring(from: (rendered.string as NSString).rangeOfComposedCharacterSequence(at: 0)) : attributed
@@ -194,7 +226,7 @@ import ChatCore
                     inner = CGSize(width: w, height: ceil(measured.height))
                 }
                 m = Measurement(text: item.text, content: item.content, typography: typography, rendered: rendered,
-                                attributed: attributed, table: table, size: CGSize(width: inner.width + 2 * dx, height: inner.height + 2 * dy))
+                                attributed: attributed, table: table, textLayout: layout, size: CGSize(width: inner.width + 2 * dx, height: inner.height + 2 * dy))
             }
             nextCache[item.key] = m; return m
         }
@@ -326,6 +358,8 @@ import ChatCore
                 let origin = CGPoint(x: area.minX, y: area.maxY - h)
                 if let table = cache[row.key]?.table {
                     draw(table: table, prefix: row.text, origin: origin, in: area, context: ctx)
+                } else if let layout = cache[row.key]?.textLayout {
+                    layout.draw(revealing: row.text.length, at: origin)
                 } else {
                     row.text.draw(with: CGRect(origin: origin, size: CGSize(width: area.width, height: h)), options: flags)
                 }

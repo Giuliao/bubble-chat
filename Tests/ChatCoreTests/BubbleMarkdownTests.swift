@@ -18,6 +18,33 @@ struct BubbleMarkdownTests {
         #expect(BubbleText.markdown("5. 第五项\n6. 第六项").map(\.string) == ["5. 第五项\n6. 第六项"])
     }
 
+    @MainActor @Test func headingsAndExplicitLeadsHaveSpacingButOrdinaryOpenersStayInline() throws {
+        for (source, expected) in [("# 小标题\n后面是说明。", "小标题\n后面是说明。"),
+                                   ("**先留一盏灯。** 后面是说明。","先留一盏灯。\n后面是说明。"),
+                                   ("**关键词**后面是说明。", "关键词后面是说明。"),
+                                   ("先留一盏灯。后面是说明。", "先留一盏灯。后面是说明。") ] {
+            let blocks = BubbleText.markdown(source)
+            #expect(blocks.map(\.string) == [expected])
+            let value = CaptionStack.render(try #require(blocks.first), fontSize: 22, textColor: .black, letterSpacing: 1, lineSpacing: 4)
+            let style = try #require(value.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+            #expect((style.paragraphSpacing > 0) == expected.contains("\n"))
+            #expect(style.lineSpacing == 4)
+        }
+    }
+
+    @MainActor @Test func listWrapAlignsWithTextInsteadOfMarkerAndLeavesLiteralCodeAlone() throws {
+        for source in ["- 普通项目", "12. 编号项目", "> - 引用中的项目", "```\n• 不是列表\n```"] {
+            let content = try #require(BubbleText.markdown(source).first)
+            let text = CaptionStack.render(content, fontSize: 22, textColor: .black, letterSpacing: 2, lineSpacing: 3)
+            let style = try #require(text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+            if source.hasPrefix("```") { #expect(style.headIndent == 0); continue }
+            let end = (text.string as NSString).range(of: source.hasPrefix("- ") ? "普通" : source.hasPrefix("12") ? "编号" : "引用").location
+            let prefixWidth = text.attributedSubstring(from: NSRange(location: 0, length: end)).size().width
+            #expect(abs(style.headIndent - prefixWidth) < 0.01)
+            #expect(style.headIndent > style.firstLineHeadIndent)
+        }
+    }
+
     @Test func noFormattingSyntaxFlashesDuringStreamingOrTyping() {
         var feed = BubbleFeed(); let id = UUID()
         feed.update(id, text: "**👩🏽‍💻", final: false, now: 0, markdown: true)

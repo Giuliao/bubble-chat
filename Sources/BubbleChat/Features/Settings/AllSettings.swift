@@ -263,7 +263,8 @@ struct AllSettings: View {
     let rssPage: () -> AnyView
     @ObservedObject var connection: ConnectionDraft
     @ObservedObject var chat: ChatSession
-    let preview, openFolder, openDiagnostics: () -> Void
+    let preview: (BubblePreviewSample) -> Void
+    let openFolder, openDiagnostics: () -> Void
     var body: some View {
         HStack(spacing: 0) {
             List(selection: Binding(get: { navigation.page }, set: { if let page = $0 { navigation.page = page } })) {
@@ -312,7 +313,10 @@ struct AllSettings: View {
                     Button("诊断日志", action: openDiagnostics); Spacer()
                     let page = navigation.page ?? .theme
                     if page == .theme || page.isBubble {
-                        Button("预览冒泡", action: preview)
+                        Button("Markdown 示例") { preview(.markdown) }
+                            .accessibilityIdentifier("settings.bubble.previewMarkdown")
+                        Button("预览冒泡") { preview(.conversation) }
+                            .help("预览日常中文对话的短句和长段落")
                             .buttonStyle(.borderedProminent)
                             .accessibilityIdentifier("settings.bubble.preview")
                     }

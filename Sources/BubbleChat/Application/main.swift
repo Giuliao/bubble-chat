@@ -193,7 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let connection = ConnectionDraft(chat: session)
             settingsConnection = connection
             let view = AllSettings(prefs: prefs, updates: updates, monitor: monitors, companion: companion, voice: voice, chatShortcut: chatShortcut, rssPage: { [rss] in AnyView(RSSSettings(rss: rss)) }, connection: connection, chat: session,
-                                   preview: { [weak self] in self?.bubbles.preview() }, openFolder: { [weak self] in self?.openConfig() },
+                                   preview: { [weak self] sample in self?.bubbles.preview(sample) }, openFolder: { [weak self] in self?.openConfig() },
                                    openDiagnostics: { [weak self] in self?.openDiagnostics() })
             let host = NSHostingController(rootView: view)
             host.sizingOptions = []

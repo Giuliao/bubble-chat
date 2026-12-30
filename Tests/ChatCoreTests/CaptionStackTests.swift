@@ -69,6 +69,37 @@ struct CaptionStackTests {
         #expect((pixel(glass, in: stack, at: CGPoint(x: glassPlate.midX, y: glassPlate.maxY - 3))?.alphaComponent ?? -1) == 0)
     }
 
+    @MainActor @Test func revealingPartOfAWrappedWordDoesNotMoveEarlierGlyphs() throws {
+        var feed = BubbleFeed(), options = BubbleOptions(); options.maxTextWidth = 165
+        let view = CaptionStack(frame: .zero), screen = CGRect(x: 0, y: 0, width: 900, height: 700)
+        feed.update(UUID(), text: "看看窗台边 Evergreen。", final: true, now: 0, markdown: true)
+        func snapshot() throws -> (CGRect, NSBitmapImageRep) {
+            let box = view.update(items: feed.visible, screen: screen, options: options)
+            view.setFrameSize(box.size)
+            let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: rep)
+            return (try #require(view.rowFrames.first), rep)
+        }
+        feed.advance(now: 0, seconds: 10, rate: 24)
+        feed.advance(now: 0.25, seconds: 10, rate: 24)
+        #expect(feed.visible.first?.text == "看看窗台边 E")
+        let (partial, early) = try snapshot()
+        feed.advance(now: 0.5, seconds: 10, animate: false)
+        let (full, late) = try snapshot()
+        #expect(partial == full)
+        func ink(_ image: NSBitmapImageRep) -> Set<Int> {
+            var points = Set<Int>()
+            for y in 0..<image.pixelsHigh { for x in 0..<image.pixelsWide {
+                if let c = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.redComponent > 0.8, c.alphaComponent > 0.8 {
+                    points.insert(y * image.pixelsWide + x)
+                }
+            } }
+            return points
+        }
+        let prefix = ink(early), completed = ink(late)
+        #expect(!prefix.isEmpty && prefix.isStrictSubset(of: completed))
+    }
+
     @MainActor @Test func glassStrengthUpdatesOnlyTheMaterialMask() throws {
         let glass = FrostedBackdrop()
         glass.alphaValue = 0.6 // An already fading bubble.

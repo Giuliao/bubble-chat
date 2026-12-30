@@ -69,6 +69,19 @@ private final class CaptionPanel: NSPanel {
     }
 }
 
+enum BubblePreviewSample {
+    case conversation, markdown
+
+    var text: String {
+        switch self {
+        case .conversation:
+            return "可以，留一盏就好。\n\n把台灯放到书桌靠墙的一角，让光先打在墙面上，再落回书页。\n\n如果翻到下一页时手边还是有影子，不用把整张桌子照亮，把灯往另一侧稍微挪一点，再试着读上几行。"
+        case .markdown:
+            return "# Markdown 预览\n这是 **粗体**、*斜体* 和 `行内代码`。\n\n| 气泡 | 效果 |\n| --- | --- |\n| 表格 | **表头与列对齐** |\n| 单元格 | 长内容会自动换行 |\n\n```swift\nlet text = \"你好，气泡！\"\n\nprint(text)\n```"
+        }
+    }
+}
+
 @MainActor
 final class BubblePresenter {
     private let prefs: BubblePreferences
@@ -123,9 +136,8 @@ final class BubblePresenter {
         }
         wake()
     }
-    func preview() {
-        let text = "# Markdown 预览\n这是 **粗体**、*斜体* 和 `行内代码`。\n\n| 气泡 | 效果 |\n| --- | --- |\n| 表格 | **表头与列对齐** |\n| 单元格 | 长内容会自动换行 |\n\n```swift\nlet text = \"你好，气泡！\"\n\nprint(text)\n```"
-        feed.update(UUID(), text: text, final: true, now: clock, markdown: true); wake()
+    func preview(_ sample: BubblePreviewSample) {
+        feed.update(UUID(), text: sample.text, final: true, now: clock, markdown: true); wake()
     }
     private func flush() {
         guard let p = latest else { return }; latest = nil; feed.update(p.id, text: p.text, final: p.final, now: clock, markdown: true)
